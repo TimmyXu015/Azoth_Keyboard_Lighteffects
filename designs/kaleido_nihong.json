@@ -1,0 +1,16 @@
+{
+ "name": "万花筒·霓虹",
+ "family": "万花筒",
+ "skin": "霓虹",
+ "type": "animated",
+ "effect": "kaleido",
+ "colors": [
+  "#0c0020",
+  "#9000ff",
+  "#00e0ff",
+  "#0030ff",
+  "#ff5a00"
+ ],
+ "speed": 1,
+ "fps": 30
+}

@@ -1,0 +1,15 @@
+{
+ "name": "万花筒·熔金",
+ "family": "万花筒",
+ "skin": "熔金",
+ "type": "animated",
+ "effect": "kaleido",
+ "colors": [
+  "#000000",
+  "#ff0000",
+  "#ff6000",
+  "#ffb400"
+ ],
+ "speed": 1,
+ "fps": 30
+}

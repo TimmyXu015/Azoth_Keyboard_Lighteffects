@@ -1,0 +1,242 @@
+{
+ "name": "智能场景",
+ "type": "scenes",
+ "fps": 30,
+ "scenes": [
+  {
+   "design": {
+    "name": "鎏金星河",
+    "type": "animated",
+    "effect": "galaxy",
+    "colors": [
+     "#06081a",
+     "#3a2470",
+     "#ffbe3d"
+    ],
+    "speed": 0.9
+   }
+  },
+  {
+   "match": [
+    "VALORANT"
+   ],
+   "design": {
+    "name": "对战·FPS",
+    "type": "static",
+    "base": "#0a0c14",
+    "keys": {
+     "W": "#ff2b2b",
+     "A": "#ff2b2b",
+     "S": "#ff2b2b",
+     "D": "#ff2b2b",
+     "Q": "#ffb21e",
+     "E": "#ffb21e",
+     "C": "#ffb21e",
+     "X": "#ffb21e",
+     "1": "#2f7bff",
+     "2": "#2f7bff",
+     "3": "#2f7bff",
+     "4": "#2f7bff",
+     "Space": "#f2f2f2",
+     "Shift": "#f2f2f2",
+     "Ctrl": "#f2f2f2",
+     "F": "#f2f2f2",
+     "G": "#f2f2f2",
+     "B": "#f2f2f2",
+     "Tab": "#f2f2f2",
+     "Esc": "#ff2b2b"
+    }
+   }
+  },
+  {
+   "match": [
+    "StreetFighter",
+    "Polaris",
+    "TEKKEN"
+   ],
+   "design": {
+    "name": "格斗·VS",
+    "type": "static",
+    "base": "#000000",
+    "keys": {
+     "Esc": "#ff1f2f",
+     "F1": "#ff2a30",
+     "F2": "#ff3532",
+     "F3": "#ff3f34",
+     "F4": "#ff4a35",
+     "F5": "#ff5537",
+     "F6": "#ff5f38",
+     "F7": "#ff6a3a",
+     "F8": "#3a7bff",
+     "F9": "#3671ff",
+     "F10": "#3166ff",
+     "F11": "#2d5cff",
+     "F12": "#2952ff",
+     "`": "#ff1f2f",
+     "1": "#ff2a30",
+     "2": "#ff3532",
+     "3": "#ff3f34",
+     "4": "#ff4a35",
+     "5": "#ff5537",
+     "6": "#ff5f38",
+     "7": "#ff6a3a",
+     "8": "#3a7bff",
+     "9": "#3671ff",
+     "0": "#3166ff",
+     "-": "#2d5cff",
+     "=": "#2952ff",
+     "Bksp": "#2342ff",
+     "Ins": "#1c33ff",
+     "Tab": "#ff222f",
+     "Q": "#ff2f31",
+     "W": "#ff3a33",
+     "E": "#ff4534",
+     "R": "#ff4f36",
+     "T": "#ff5a38",
+     "Y": "#ff6439",
+     "U": "#ffffff",
+     "I": "#3876ff",
+     "O": "#346bff",
+     "P": "#2f61ff",
+     "[": "#2b57ff",
+     "]": "#274dff",
+     "\\": "#2140ff",
+     "Del": "#1c33ff",
+     "Caps": "#ff232f",
+     "A": "#ff3232",
+     "S": "#ff3d33",
+     "D": "#ff4735",
+     "F": "#ff5236",
+     "G": "#ff5c38",
+     "H": "#ff673a",
+     "J": "#ffffff",
+     "K": "#3773ff",
+     "L": "#3269ff",
+     ";": "#2e5fff",
+     "'": "#2a54ff",
+     "Enter": "#2344ff",
+     "PgUp": "#1c33ff",
+     "Shift": "#ff2630",
+     "Z": "#ff3732",
+     "X": "#ff4234",
+     "C": "#ff4d36",
+     "V": "#ff5737",
+     "B": "#ff6239",
+     "N": "#ffffff",
+     "M": "#3978ff",
+     ",": "#356eff",
+     ".": "#3064ff",
+     "/": "#2c5aff",
+     "RShift": "#264bff",
+     "Up": "#203dff",
+     "PgDn": "#1c33ff",
+     "Ctrl": "#ff212f",
+     "Win": "#ff2e31",
+     "Alt": "#ff3b33",
+     "Space": "#ff6339",
+     "RAlt": "#3166ff",
+     "Fn": "#2d5cff",
+     "RCtrl": "#2952ff",
+     "Left": "#2548ff",
+     "Down": "#203dff",
+     "Right": "#1c33ff"
+    }
+   }
+  },
+  {
+   "match": [
+    "Spotify",
+    "cloudmusic",
+    "QQMusic",
+    "vlc",
+    "PotPlayer",
+    "foobar",
+    "Music.UI",
+    "AppleMusic"
+   ],
+   "design": {
+    "name": "声浪",
+    "type": "animated",
+    "effect": "audio",
+    "colors": [
+     "#04050b",
+     "#2b6cff",
+     "#b04dff",
+     "#ff3d8a"
+    ],
+    "speed": 1
+   }
+  },
+  {
+   "match": [
+    "Adobe Premiere",
+    "AfterFX",
+    "Resolve",
+    "JianyingPro",
+    "CapCut"
+   ],
+   "design": {
+    "name": "剪辑",
+    "type": "static",
+    "base": "#0f1219",
+    "keys": {
+     "J": "#ffb000",
+     "K": "#ffb000",
+     "L": "#ffb000",
+     "I": "#2fd3ff",
+     "O": "#2fd3ff",
+     "Space": "#ffffff",
+     "C": "#ff4fa3",
+     "V": "#ff4fa3",
+     "B": "#ff4fa3",
+     "Z": "#7d86ff",
+     "Ctrl": "#7d86ff",
+     "Shift": "#7d86ff",
+     "Alt": "#7d86ff",
+     "Left": "#ffb000",
+     "Right": "#ffb000",
+     "Up": "#ffb000",
+     "Down": "#ffb000"
+    }
+   }
+  },
+  {
+   "match": [
+    "MATLAB",
+    "Code",
+    "Quartus",
+    "Acrobat",
+    "WINWORD",
+    "POWERPNT",
+    "EXCEL",
+    "Obsidian",
+    "Notion"
+   ],
+   "design": {
+    "name": "专注",
+    "type": "static",
+    "brightness": 100,
+    "base": "#ffcf96",
+    "keys": {
+     "Esc": "#4a3720",
+     "F1": "#4a3720",
+     "F2": "#4a3720",
+     "F3": "#4a3720",
+     "F4": "#4a3720",
+     "F5": "#4a3720",
+     "F6": "#4a3720",
+     "F7": "#4a3720",
+     "F8": "#4a3720",
+     "F9": "#4a3720",
+     "F10": "#4a3720",
+     "F11": "#4a3720",
+     "F12": "#4a3720",
+     "Ins": "#4a3720",
+     "Del": "#4a3720",
+     "PgUp": "#4a3720",
+     "PgDn": "#4a3720"
+    }
+   }
+  }
+ ]
+}

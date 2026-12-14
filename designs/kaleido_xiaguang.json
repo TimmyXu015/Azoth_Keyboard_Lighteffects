@@ -1,0 +1,17 @@
+{
+ "name": "万花筒·霞光",
+ "family": "万花筒",
+ "skin": "霞光",
+ "type": "animated",
+ "effect": "kaleido",
+ "colors": [
+  "#000000",
+  "#ff0000",
+  "#ffb400",
+  "#7a00ff",
+  "#ff6000",
+  "#0030ff"
+ ],
+ "speed": 1,
+ "fps": 30
+}

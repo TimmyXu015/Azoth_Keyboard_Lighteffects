@@ -1,0 +1,18 @@
+{
+ "name": "万花筒 VI·彩窗",
+ "family": "万花筒 VI",
+ "skin": "彩窗",
+ "type": "animated",
+ "effect": "kaleido6",
+ "colors": [
+  "#000000",
+  "#ff0000",
+  "#ffb400",
+  "#0050ff",
+  "#00d0a0",
+  "#8000ff",
+  "#ffffff"
+ ],
+ "speed": 1,
+ "fps": 30
+}

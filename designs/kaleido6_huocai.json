@@ -1,0 +1,17 @@
+{
+ "name": "万花筒 VI·火彩",
+ "family": "万花筒 VI",
+ "skin": "火彩",
+ "type": "animated",
+ "effect": "kaleido6",
+ "colors": [
+  "#000000",
+  "#ff0000",
+  "#ffb400",
+  "#00d0a0",
+  "#ff6000",
+  "#ffffff"
+ ],
+ "speed": 1,
+ "fps": 30
+}

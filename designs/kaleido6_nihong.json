@@ -1,0 +1,17 @@
+{
+ "name": "万花筒 VI·霓虹",
+ "family": "万花筒 VI",
+ "skin": "霓虹",
+ "type": "animated",
+ "effect": "kaleido6",
+ "colors": [
+  "#0c0020",
+  "#9000ff",
+  "#00e0ff",
+  "#0030ff",
+  "#ff5a00",
+  "#ffffff"
+ ],
+ "speed": 1,
+ "fps": 30
+}

@@ -1,0 +1,17 @@
+{
+ "name": "万花筒 VI·极光",
+ "family": "万花筒 VI",
+ "skin": "极光",
+ "type": "animated",
+ "effect": "kaleido6",
+ "colors": [
+  "#000810",
+  "#00ff50",
+  "#8a00ff",
+  "#00c8ff",
+  "#0040ff",
+  "#ffffff"
+ ],
+ "speed": 1,
+ "fps": 30
+}

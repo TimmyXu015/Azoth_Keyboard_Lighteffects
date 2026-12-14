@@ -1,0 +1,16 @@
+{
+ "name": "万花筒 VI·熔金",
+ "family": "万花筒 VI",
+ "skin": "熔金",
+ "type": "animated",
+ "effect": "kaleido6",
+ "colors": [
+  "#000000",
+  "#ff0000",
+  "#ff6000",
+  "#ffb400",
+  "#ffffff"
+ ],
+ "speed": 1,
+ "fps": 30
+}

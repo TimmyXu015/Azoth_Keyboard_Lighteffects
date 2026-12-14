@@ -1,0 +1,17 @@
+{
+ "name": "万花筒 VI·琉璃",
+ "family": "万花筒 VI",
+ "skin": "琉璃",
+ "type": "animated",
+ "effect": "kaleido6",
+ "colors": [
+  "#000000",
+  "#ff0000",
+  "#ffb400",
+  "#0050ff",
+  "#00d0a0",
+  "#ffffff"
+ ],
+ "speed": 1,
+ "fps": 30
+}

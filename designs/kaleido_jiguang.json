@@ -1,0 +1,16 @@
+{
+ "name": "万花筒·极光",
+ "family": "万花筒",
+ "skin": "极光",
+ "type": "animated",
+ "effect": "kaleido",
+ "colors": [
+  "#000810",
+  "#00ff50",
+  "#8a00ff",
+  "#00c8ff",
+  "#0040ff"
+ ],
+ "speed": 1,
+ "fps": 30
+}

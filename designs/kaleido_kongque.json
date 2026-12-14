@@ -1,0 +1,17 @@
+{
+ "name": "万花筒·孔雀",
+ "family": "万花筒",
+ "skin": "孔雀",
+ "type": "animated",
+ "effect": "kaleido",
+ "colors": [
+  "#000000",
+  "#00d0a0",
+  "#0040ff",
+  "#ffb400",
+  "#20e000",
+  "#7000ff"
+ ],
+ "speed": 1,
+ "fps": 30
+}

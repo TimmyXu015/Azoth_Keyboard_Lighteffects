@@ -1,0 +1,39 @@
+# build output
+*.dll
+dotnet/
+__pycache__/
+
+# runtime state and logs
+*.log
+*.out
+*.err
+anim.current
+anim.pid
+anim.stop
+scene.state
+last-design.txt
+flash.trigger
+oled-off.flag
+audiotest.txt
+test_rainbow.txt
+thumb_sheet.png
+
+# screen data: encoded uploads, caches, user GIFs and official ASUS art (never committed)
+oled/
+
+# personal settings
+local-config.json
+
+# third-party binaries and research copies (not ours to distribute)
+re/
+GHelper.exe
+az-icon.ico
+
+# backups, archives, one-off helpers
+*.bak-*
+designs-bak/
+archive/
+fable/
+*.zip
+archive-round1.ps1
+restore-inverse.ps1

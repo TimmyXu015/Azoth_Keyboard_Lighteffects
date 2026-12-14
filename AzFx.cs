@@ -1,0 +1,1533 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Automation;
+
+// Lighting engine for ROG Azoth Extreme (ANSI). Uses AzHid for transport.
+public static class AzFx
+{
+    // key geometry: x center (units), row, LED id, name — generated from G-Helper's Azoth layout
+    public static readonly string[] Names;
+    public static readonly double[] X;
+    public static readonly int[] Row;
+    public static readonly byte[] Led = {0x00,0x08,0x10,0x18,0x20,0x28,0x30,0x38,0x40,0x48,0x50,0x58,0x60,0x01,0x09,0x11,0x19,0x21,0x29,0x31,0x39,0x41,0x49,0x51,0x59,0x61,0x69,0x79,0x02,0x0A,0x12,0x1A,0x22,0x2A,0x32,0x3A,0x42,0x4A,0x52,0x5A,0x62,0x6A,0x7A,0x03,0x0B,0x13,0x1B,0x23,0x2B,0x33,0x3B,0x43,0x4B,0x53,0x5B,0x6B,0x7B,0x04,0x14,0x1C,0x24,0x2C,0x34,0x3C,0x44,0x4C,0x54,0x5C,0x64,0x74,0x7C,0x05,0x0D,0x15,0x35,0x55,0x5D,0x65,0x6D,0x75,0x7D};
+    public const int N = 81;
+
+    static AzFx()
+    {
+        string[][] rows = {
+            new[]{"Esc:1","F1:1","F2:1","F3:1","F4:1","F5:1","F6:1","F7:1","F8:1","F9:1","F10:1","F11:1","F12:1"},
+            new[]{"`:1","1:1","2:1","3:1","4:1","5:1","6:1","7:1","8:1","9:1","0:1","-:1","=:1","Bksp:2","Ins:1"},
+            new[]{"Tab:1.5","Q:1","W:1","E:1","R:1","T:1","Y:1","U:1","I:1","O:1","P:1","[:1","]:1","\\:1.5","Del:1"},
+            new[]{"Caps:1.75","A:1","S:1","D:1","F:1","G:1","H:1","J:1","K:1","L:1",";:1","':1","Enter:2.25","PgUp:1"},
+            new[]{"Shift:2.25","Z:1","X:1","C:1","V:1","B:1","N:1","M:1",",:1",".:1","/:1","RShift:1.75","Up:1","PgDn:1"},
+            new[]{"Ctrl:1.25","Win:1.25","Alt:1.25","Space:6.25","RAlt:1","Fn:1","RCtrl:1","Left:1","Down:1","Right:1"}
+        };
+        var n = new List<string>(); var x = new List<double>(); var r = new List<int>();
+        for (int ri = 0; ri < rows.Length; ri++)
+        {
+            double cx = 0;
+            foreach (var k in rows[ri])
+            {
+                int c = k.LastIndexOf(':');
+                double w = double.Parse(k.Substring(c + 1), System.Globalization.CultureInfo.InvariantCulture);
+                n.Add(k.Substring(0, c)); x.Add(cx + w / 2); r.Add(ri); cx += w;
+            }
+        }
+        Names = n.ToArray(); X = x.ToArray(); Row = r.ToArray();
+    }
+
+    public static AzHid Open()
+    {
+        var p = AzHid.Paths("vid_0b05&pid_1b3f&mi_01");
+        if (p.Count == 0) throw new IOException("Azoth Extreme control interface not found");
+        var d = new AzHid(p[0]); d.TimeoutMs = 300; return d;
+    }
+
+    public static int Brightness = 100;
+
+    // send one full per-key frame; rgb is N*3 bytes in key order
+    public static bool SendFrame(AzHid d, byte[] rgb)
+    {
+        for (int i = 0; i < N; i += 14)
+        {
+            int cnt = Math.Min(14, N - i);
+            byte[] p = new byte[5 + cnt * 4];
+            p[1] = 0xC0; p[2] = 0x81; p[3] = (byte)cnt;
+            for (int j = 0; j < cnt; j++)
+            {
+                int k = i + j;
+                p[5 + j * 4] = Led[k];
+                p[6 + j * 4] = (byte)(rgb[k * 3] * Brightness / 100);
+                p[7 + j * 4] = (byte)(rgb[k * 3 + 1] * Brightness / 100);
+                p[8 + j * 4] = (byte)(rgb[k * 3 + 2] * Brightness / 100);
+            }
+            if (d.XferFast(p) == null) return false;
+        }
+        return true;
+    }
+
+    public static byte[] Aura(byte mode, int speed, int bright, int[] c1, int[] c2, int[] c3, int colorMode)
+    {
+        byte[] p = new byte[19];
+        p[1] = 0x51; p[2] = 0x2C; p[3] = mode; p[5] = (byte)speed; p[6] = (byte)Math.Min(100, bright);
+        p[7] = (byte)colorMode; p[9] = 0x02;
+        p[10] = (byte)c1[0]; p[11] = (byte)c1[1]; p[12] = (byte)c1[2];
+        p[13] = (byte)c2[0]; p[14] = (byte)c2[1]; p[15] = (byte)c2[2];
+        p[16] = (byte)c3[0]; p[17] = (byte)c3[1]; p[18] = (byte)c3[2];
+        return p;
+    }
+
+    // ---------- software animation ----------
+    static double Frac(double v) { return v - Math.Floor(v); }
+    static double Clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+    static double Hash(int a, int b) { uint h = (uint)(a * 374761393 + b * 668265263); h = (h ^ (h >> 13)) * 1274126177; return (h ^ (h >> 16)) / 4294967295.0; }
+    static void Mix(double[] a, double[] b, double t, double[] o) { for (int i = 0; i < 3; i++) o[i] = a[i] + (b[i] - a[i]) * t; }
+
+    // palette: list of RGB stops (0-255)
+    static void Pal(List<double[]> pal, double t, double[] o)
+    {
+        t = Frac(t) * pal.Count; int i = (int)t; double f = t - i;
+        Mix(pal[i % pal.Count], pal[(i + 1) % pal.Count], f, o);
+    }
+
+    static double[] histL = new double[64], histR = new double[64]; static int histPos; static double lastAudioT = -1, envL, envR;
+    static void AudioTick(double t)
+    {
+        if (t - lastAudioT < 0.03 && lastAudioT >= 0) return;
+        lastAudioT = t;
+        float[] p = AzAudio.Peaks();
+        envL = Math.Max(p[0], envL * 0.86); envR = Math.Max(p[1], envR * 0.86);
+        histPos = (histPos + 1) % 64; histL[histPos] = envL; histR[histPos] = envR;
+    }
+    static double Hist(double[] h, int back) { return h[((histPos - back) % 64 + 64) % 64]; }
+
+    // ---- "wheel" (赤轮): three reels; sides scroll down, centre scrolls up; fast -> slow -> align (lock flash) -> accelerate
+    static double wS, wV, wFlash;
+    // speed profile (rows/s), one continuous cycle of WTm seconds, no stop: the low-speed flanks are the old sharp-peak curve
+    // u = WA*(1-|x|^WN)^WM (|x| slightly rounded at 0), and the top is blunted with a soft cap v = u/(1+(u/WC)^WP)^(1/WP)
+    // (peak ~16.3 rows/s, top 10% of speed ~15% of the cycle), and a soft floor of WF rows/s so it never looks stopped. Distance per cycle is a whole number of band pitches so the
+    // zero-speed instant between cycles is aligned. Position comes from a cumulative table.
+    const double WTh = 0.0, WTm = 9.0, WN = 0.855, WM = 1.3, WA = 26.26, WC = 20.3301, WP = 2, WDL = 0.03, WF = 2.5;
+    const int WK = 4000;
+    static double[] wCum; static double wD, wScale;
+    static double WAbs(double x)
+    {
+        double ax = (Math.Sqrt(x * x + WDL * WDL) - WDL) / (Math.Sqrt(1 + WDL * WDL) - WDL);
+        double u = WA * Math.Pow(Math.Max(0, 1 - Math.Pow(Math.Min(1, ax), WN)), WM);
+        double v = u / Math.Pow(1 + Math.Pow(u / WC, WP), 1 / WP);
+        return Math.Sqrt(WF * WF + v * v);   // soft speed floor: never slower than WF rows/s (slow scrolling read as standing still)
+    }
+    static void WheelInit()
+    {
+        wCum = new double[WK + 1];
+        for (int i = 0; i < WK; i++) { double x0 = -1 + 2.0 * i / WK, x1 = -1 + 2.0 * (i + 1) / WK; wCum[i + 1] = wCum[i] + (WAbs(x0) + WAbs(x1)) / 2 * (2.0 / WK); }
+        double dist = WTm / 2 * wCum[WK];
+        wD = Math.Max(3, Math.Round(dist / 3) * 3); wScale = wD / dist;
+    }
+    public static void WheelState(double t, out double s, out double vn, out double flash)
+    {
+        if (wCum == null) WheelInit();
+        double T = WTm + WTh, cyc = Math.Floor(t / T), tau = t - cyc * T, b = cyc * wD;
+        flash = 0;
+        if (tau < WTm)
+        {
+            double x = 2 * tau / WTm - 1, f = (x + 1) / 2 * WK; int i = Math.Min(WK - 1, (int)f); double fr = f - i;
+            s = b + wScale * WTm / 2 * (wCum[i] + (wCum[i + 1] - wCum[i]) * fr);
+            vn = wScale * WAbs(x) / WA;   // motion-blur tail follows absolute speed (1.0 = old 26 rows/s peak)
+        }
+        else { s = b + wD; vn = 0; }
+    }
+    static void WheelKey(double x, double y, List<double[]> cols, double[] c)
+    {
+        double[] bg = cols[0], red = cols.Count > 1 ? cols[1] : cols[0], hot = cols.Count > 2 ? cols[2] : red;
+        const double P = 3;
+        int zone; double zc, zh;
+        if (x < 4.6) { zone = 0; zc = 2.3; zh = 2.3; }
+        else if (x > 5.6 && x < 10.4) { zone = 1; zc = 8.0; zh = 2.4; }
+        else if (x > 11.4) { zone = 2; zc = 13.7; zh = 2.3; }
+        else { zone = -1; zc = 0; zh = 1; }
+        if (zone < 0) { c[0] = bg[0]; c[1] = bg[1]; c[2] = bg[2]; return; }   // hub gaps stay dark, always
+        // two-row bands: sides scroll down (head offset by one row so all reels align on rows 0-1 and 3-4), centre scrolls up
+        double q = zone == 1 ? y + wS : y - wS - 1;
+        double ph = Frac(q / P);
+        double ahead = zone == 1 ? P * (1 - ph) : P * ph;
+        double behind = zone == 1 ? P * ph : P * (1 - ph);
+        double tail = 0.30 + 1.25 * wV;
+        double core = behind <= 1.0 ? 1.0 : Math.Exp(-(behind - 1.0) / tail);
+        double I = Math.Max(Math.Exp(-Math.Pow(ahead / (0.30 + 0.25 * wV), 2)), core);
+        I = Clamp01(Math.Pow(I, 0.8));
+        double u = (x - zc) / zh; double shade = 0.86 + 0.14 * Math.Cos(Clamp01(Math.Abs(u)) * Math.PI / 2);
+        Mix(bg, red, Clamp01(I * shade), c);
+    }
+
+    const int NStars = 9;
+    static double[] gsX = new double[NStars], gsY = new double[NStars], gsW = new double[NStars], gsH = new double[NStars], gsPh = new double[NStars], gsR = new double[NStars];
+    static void GlitchStars(double t)
+    {
+        for (int i = 0; i < NStars; i++)
+        {
+            double rate = 0.45 + 0.35 * Hash(i, 1), u = t * rate + Hash(i, 2) * 10; int slot = (int)Math.Floor(u);
+            int b = slot * 7;
+            double w = Math.Min(5, 1 + Math.Floor(Math.Pow(Hash(i, b + 3), 1.6) * 5)), h = Math.Min(5, 1 + Math.Floor(Math.Pow(Hash(i, b + 4), 1.6) * 5));
+            gsW[i] = w; gsH[i] = h; gsX[i] = Hash(i, b + 5) * (16 - w); gsY[i] = Math.Floor(Hash(i, b + 6) * (6 - h + 1));
+            gsPh[i] = u - slot; gsR[i] = Hash(i, b + 8);
+        }
+    }
+
+    // ---- "balls" (弹球): colour discs bouncing off walls and each other; fixed-step physics so any frame rate gives the same motion
+    const int NB = 6; const double BRP = 1.35, BDT = 1.0 / 120;
+    static double[] bx = new double[NB], by = new double[NB], bvx = new double[NB], bvy = new double[NB];
+    static double bT = -1;
+    static List<double[]> sparks = new List<double[]>(); // x, y, t, i, j
+    static void BallsInit()
+    {
+        bT = 0; sparks.Clear();
+        for (int i = 0; i < NB; i++)
+        {
+            double ang = Hash(i, 11) * Math.PI * 2, sp = 6.5 + 2.5 * Hash(i, 12);
+            bx[i] = 1.6 + i * 2.5; by[i] = i % 2 == 0 ? 1.3 : 3.7; bvx[i] = Math.Cos(ang) * sp; bvy[i] = Math.Sin(ang) * sp * 0.6;
+        }
+    }
+    static void BallsStep()
+    {
+        double xmin = -0.5 + BRP, xmax = 16.0 - BRP, ymin = -0.5 + BRP * 0.8, ymax = 5.5 - BRP * 0.8;
+        bT += BDT;
+        for (int i = 0; i < NB; i++) { bx[i] += bvx[i] * BDT; by[i] += bvy[i] * BDT; }
+        for (int i = 0; i < NB; i++)
+        {
+            if (bx[i] < xmin) { bx[i] = xmin; bvx[i] = Math.Abs(bvx[i]); sparks.Add(new double[] { bx[i] - BRP, by[i], bT, i, i }); }
+            if (bx[i] > xmax) { bx[i] = xmax; bvx[i] = -Math.Abs(bvx[i]); sparks.Add(new double[] { bx[i] + BRP, by[i], bT, i, i }); }
+            if (by[i] < ymin) { by[i] = ymin; bvy[i] = Math.Abs(bvy[i]); sparks.Add(new double[] { bx[i], by[i] - BRP, bT, i, i }); }
+            if (by[i] > ymax) { by[i] = ymax; bvy[i] = -Math.Abs(bvy[i]); sparks.Add(new double[] { bx[i], by[i] + BRP, bT, i, i }); }
+        }
+        for (int i = 0; i < NB; i++)
+            for (int j = i + 1; j < NB; j++)
+            {
+                double dx = bx[j] - bx[i], dy = by[j] - by[i], d = Math.Sqrt(dx * dx + dy * dy);
+                if (d <= 0 || d >= 2 * BRP) continue;
+                double nx = dx / d, ny = dy / d, rv = (bvx[j] - bvx[i]) * nx + (bvy[j] - bvy[i]) * ny, ov = (2 * BRP - d) / 2;
+                bx[i] -= nx * ov; by[i] -= ny * ov; bx[j] += nx * ov; by[j] += ny * ov;
+                if (rv < 0)
+                {
+                    bvx[i] += rv * nx; bvy[i] += rv * ny; bvx[j] -= rv * nx; bvy[j] -= rv * ny;
+                    sparks.Add(new double[] { (bx[i] + bx[j]) / 2, (by[i] + by[j]) / 2, bT, i, j });
+                }
+            }
+        sparks.RemoveAll(sp => bT - sp[2] >= 0.4);
+    }
+    static void BallsRunTo(double t)
+    {
+        if (bT < 0 || t < bT - 1) BallsInit();
+        int guard = 0;
+        while (bT + BDT <= t && guard++ < 2400) BallsStep();
+        if (bT + BDT <= t) bT = t; // after a long pause, skip ahead instead of replaying
+    }
+    static void BallsKey(double x, double y, List<double[]> cols, double[] c)
+    {
+        double[] bg = cols[0]; int nc = Math.Max(1, cols.Count - 1);
+        double I1 = 0, I2 = 0; int i1 = -1, i2 = -1;
+        for (int i = 0; i < NB; i++)
+        {
+            double dx = x - bx[i], dy = (y - by[i]) * 1.05, d = Math.Sqrt(dx * dx + dy * dy);
+            if (d >= 3.0) continue;
+            double core = d < BRP ? 1 : Math.Max(0, 1 - (d - BRP) / 0.45);
+            double halo = 0.22 * (1 - d / 3.0) * (1 - d / 3.0);
+            double I = Math.Max(core, halo);
+            if (I > I1) { I2 = I1; i2 = i1; I1 = I; i1 = i; } else if (I > I2) { I2 = I; i2 = i; }
+        }
+        c[0] = bg[0]; c[1] = bg[1]; c[2] = bg[2];
+        if (i1 >= 0) { double[] col = cols[1 + i1 % nc]; Mix(bg, col, I1, c); }
+        if (i2 >= 0) { double[] col = cols[1 + i2 % nc]; for (int ch = 0; ch < 3; ch++) c[ch] = Math.Min(255, c[ch] + col[ch] * I2 * 0.35); }
+        foreach (var sp in sparks)
+        {
+            double age = bT - sp[2], r = age * 8, d = Math.Sqrt((x - sp[0]) * (x - sp[0]) + (y - sp[1]) * (y - sp[1]));
+            double I = Math.Exp(-Math.Pow((d - r) / 0.5, 2)) * Math.Pow(Math.Max(0, 1 - age / 0.4), 1.5);
+            if (I < 0.01) continue;
+            double[] ca = cols[1 + (int)sp[3] % nc], cb = cols[1 + (int)sp[4] % nc];
+            double[] sc = { Math.Min(255, (ca[0] + cb[0]) / 2 * 0.4 + 150), Math.Min(255, (ca[1] + cb[1]) / 2 * 0.4 + 150), Math.Min(255, (ca[2] + cb[2]) / 2 * 0.4 + 150) };
+            Mix(c, sc, Math.Min(1, I), c);
+        }
+    }
+
+    // ---- "orb" (双层球): one ball, core colour cols[1] (2 keys wide), ring cols[2] (4 keys wide), wall sparks
+    const double ORC = 1.0, ORO = 2.0, ORW = 1.6;
+    static double oX, oY, oVX, oVY, oT = -1; static List<double[]> oSparks = new List<double[]>();
+    static void OrbStep()
+    {
+        oT += BDT; oX += oVX * BDT; oY += oVY * BDT;
+        double xmin = -0.5 + ORW, xmax = 16 - ORW, ymin = -0.5 + ORW, ymax = 5.5 - ORW;
+        if (oX < xmin) { oX = xmin; oVX = Math.Abs(oVX); oSparks.Add(new double[] { oX - ORO, oY, oT }); }
+        if (oX > xmax) { oX = xmax; oVX = -Math.Abs(oVX); oSparks.Add(new double[] { oX + ORO, oY, oT }); }
+        if (oY < ymin) { oY = ymin; oVY = Math.Abs(oVY); oSparks.Add(new double[] { oX, oY - ORO, oT }); }
+        if (oY > ymax) { oY = ymax; oVY = -Math.Abs(oVY); oSparks.Add(new double[] { oX, oY + ORO, oT }); }
+        oSparks.RemoveAll(sp => oT - sp[2] >= 0.4);
+    }
+    static void OrbRunTo(double t)
+    {
+        if (oT < 0 || t < oT - 1) { oT = 0; oX = 3.0; oY = 2.5; oVX = 6.4; oVY = 3.3; oSparks.Clear(); }
+        int guard = 0;
+        while (oT + BDT <= t && guard++ < 2400) OrbStep();
+        if (oT + BDT <= t) oT = t;
+    }
+    static void OrbKey(double x, double y, List<double[]> cols, double[] c)
+    {
+        double[] bg = cols[0], core = cols.Count > 1 ? cols[1] : bg, ring = cols.Count > 2 ? cols[2] : core;
+        double[] spark = cols.Count > 3 ? cols[3] : new double[] { 255, 170, 220 };
+        double d = Math.Sqrt((x - oX) * (x - oX) + (y - oY) * (y - oY));
+        Mix(bg, ring, Clamp01((ORO + 0.35 - d) / 0.7), c);
+        Mix(c, core, Clamp01((ORC + 0.35 - d) / 0.7), c);
+        foreach (var sp in oSparks)
+        {
+            double age = oT - sp[2], r = age * 8, dd = Math.Sqrt((x - sp[0]) * (x - sp[0]) + (y - sp[1]) * (y - sp[1]));
+            double I = Math.Exp(-Math.Pow((dd - r) / 0.5, 2)) * Math.Pow(Math.Max(0, 1 - age / 0.4), 1.5);
+            if (I > 0.01) Mix(c, spark, Clamp01(I), c);
+        }
+    }
+
+    // =====================================================================================================
+    //  NEW EFFECTS — paste the helper block inside `public static class AzFx` (e.g. right above `Render`),
+    //  and the `case` blocks into the switch in Render. C# 5 / .NET Framework safe (Add-Type in PS 5.1).
+    //  Uses only System, System.Collections.Generic, Math. Helper prefixes: Pw* (pendulum), Dr* (dragons), Ec* (ecg).
+    // =====================================================================================================
+
+    // ---- "pendulum" (摆浪): a pendulum wave of 8 two-key-wide bobs with comet tails. cols = bg, trail, head.
+    // Bob c (keys 2c..2c+1) swings PWK+c times per PWG seconds, so the bobs drift in and out of phase:
+    // one travelling wave -> two waves -> three ... -> zigzag at PWG/2 -> ... -> all aligned again at PWG.
+    // Deterministic in t (no state), full cycle PWG = 20 s. Periods 1.25 s .. 0.87 s, peak 13..19 keys/s.
+    const double PWG = 20.0, PWA = 2.6, PWTAU = 0.04; const int PWK = 16, PWNT = 4, PWNC = 8;
+    static double PwBob(int col, double t) { double w = 2 * Math.PI * (PWK + col) / PWG; return 2.5 + PWA * Math.Sin(w * t); }
+    static void PwCol(int col, double y, double t, out double head, out double trail)
+    {
+        double d0 = (y - PwBob(col, t)) / 0.55; head = Math.Exp(-d0 * d0); trail = 0;
+        for (int j = 1; j <= PWNT; j++)
+        {
+            double d = (y - PwBob(col, t - j * PWTAU)) / 0.5;
+            double v = Math.Exp(-d * d) * (1 - j / (PWNT + 1.5));
+            if (v > trail) trail = v;
+        }
+    }
+    static void PendulumKey(int k, double x, double y, double t, List<double[]> cols, double[] c)
+    {
+        double[] bg = cols[0], main = cols.Count > 1 ? cols[1] : cols[0], hot = cols.Count > 2 ? cols[2] : main;
+        double head, trail;
+        if (Names[k] == "Space")
+        {   // the bar spans key columns 4..9: average the three bobs it covers so it glows softly instead of popping
+            head = 0; trail = 0;
+            for (int i = 0; i < 6; i++) { double h, tr; PwCol((4 + i) / 2, y, t, out h, out tr); head += h / 6; trail += tr / 6; }
+        }
+        else
+        {
+            int col = (int)Math.Floor(x / 2); if (col < 0) col = 0; if (col > PWNC - 1) col = PWNC - 1;
+            PwCol(col, y, t, out head, out trail);
+        }
+        Mix(bg, main, Clamp01(trail), c);
+        Mix(c, hot, Clamp01(head), c);
+    }
+
+    // ---- "dragons" (双龙戏珠): two serpents with steering physics chase a wandering pearl.
+    // cols = bg, body1, head1, body2, head2, pearl. Fixed 1/120 s steps (same pattern as balls), bodies are
+    // drawn from each head's path history by arc length, so any frame rate gives the same motion.
+    // Speeds 5.7..11.3 keys/s, minimum turning radius 1.2 keys, soft wall repulsion (never a hard stop).
+    const int DRN = 2, DRH = 512, DRL = 14;
+    const double DRDT = 1.0 / 120, DRSEG = 0.55, DRRMIN = 1.2, DRXMIN = 0.4, DRXMAX = 15.1, DRYMIN = 0.2, DRYMAX = 4.8;
+    const double DRM = 2.6, DRMY = 1.9, DRWG = 3.5;   // wall margin x, margin y, steering gain
+    static double drT = -1; static int drHp;
+    static double[] drX = new double[DRN], drY = new double[DRN], drTh = new double[DRN], drV = new double[DRN];
+    static double[][] drHx, drHy, drHl, drSx, drSy;
+    static void DrPearl(double t, out double px, out double py)
+    {   // the pearl wanders on a smooth bounded path (deterministic in t)
+        px = 7.75 + 4.3 * Math.Sin(0.41 * t + 0.7) + 1.5 * Math.Sin(1.07 * t + 1.0);
+        py = 2.5 + 1.3 * Math.Sin(0.67 * t + 2.0) + 0.5 * Math.Sin(1.51 * t);
+    }
+    static double DrWrap(double a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
+    static void DrInit()
+    {
+        drT = 0; drHp = 0;
+        drX[0] = 3.0; drX[1] = 12.0; drY[0] = 1.0; drY[1] = 4.0; drTh[0] = 0.3; drTh[1] = Math.PI + 0.3;
+        drHx = new double[DRN][]; drHy = new double[DRN][]; drHl = new double[DRN][]; drSx = new double[DRN][]; drSy = new double[DRN][];
+        for (int i = 0; i < DRN; i++)
+        {
+            drHx[i] = new double[DRH]; drHy[i] = new double[DRH]; drHl[i] = new double[DRH]; drSx[i] = new double[DRL]; drSy[i] = new double[DRL];
+            for (int j = 0; j < DRH; j++) { drHx[i][j] = drX[i]; drHy[i][j] = drY[i]; drHl[i][j] = 0; }
+            drV[i] = 0;
+        }
+    }
+    static void DrStep()
+    {
+        double t = drT; drT = t + DRDT;
+        drHp = (drHp + 1) % DRH;
+        for (int i = 0; i < DRN; i++)
+        {
+            double ph = i * 2.1;
+            double v = 8.5 + 2.0 * Math.Sin(0.61 * t + ph) + 0.8 * Math.Sin(1.7 * t + 2 * ph);
+            // wander: smooth pseudo-noise turn rate
+            double ww = 2.6 * Math.Sin(1.13 * t + ph) + 1.7 * Math.Sin(2.71 * t + 1.3 + 2 * ph) + 1.1 * Math.Sin(0.37 * t + 2.2 + ph);
+            // wall repulsion -> desired direction
+            double x = drX[i], y = drY[i], th = drTh[i];
+            double m = DRM;
+            double fx = Math.Pow(Math.Max(0.0, (m - (x - DRXMIN)) / m), 2) - Math.Pow(Math.Max(0.0, (m - (DRXMAX - x)) / m), 2);
+            double my = DRMY;
+            double fy = Math.Pow(Math.Max(0.0, (my - (y - DRYMIN)) / my), 2) - Math.Pow(Math.Max(0.0, (my - (DRYMAX - y)) / my), 2);
+            // the other dragon: weak attraction when far, repulsion when close
+            int o = 1 - i;
+            double dx = drX[o] - x, dy = drY[o] - y, d = Math.Sqrt(dx * dx + dy * dy) + 1e-6;
+            double att = 0.0;
+            if (d > 6.0) att = 0.35 * (d - 6.0) / 4.0;
+            if (d < 1.6) att = -0.9 * (1.6 - d) / 1.6;
+            fx += att * dx / d; fy += att * dy / d;
+            // the pearl: pulled toward it when far, so the action stays around it
+            double px, py; DrPearl(t, out px, out py);
+            dx = px - x; dy = py - y; d = Math.Sqrt(dx * dx + dy * dy) + 1e-6;
+            if (d > 3.2)
+            {
+                double pa = 0.55 * Math.Min(1.0, (d - 3.2) / 3.0);
+                fx += pa * dx / d; fy += pa * dy / d;
+            }
+            double hx = Math.Cos(th), hy = Math.Sin(th);
+            double dxd = hx + DRWG * fx, dyd = hy + DRWG * fy;
+            double want = Math.Atan2(dyd, dxd);
+            double wt = 7.0 * DrWrap(want - th);
+            double w = ww + wt;
+            double wmax = v / DRRMIN;
+            if (w > wmax) w = wmax;
+            if (w < -wmax) w = -wmax;
+            th += w * DRDT;
+            x += Math.Cos(th) * v * DRDT; y += Math.Sin(th) * v * DRDT;
+            // hard clamp (safety net, should rarely act)
+            if (x < DRXMIN - 0.8) x = DRXMIN - 0.8;
+            if (x > DRXMAX + 0.8) x = DRXMAX + 0.8;
+            if (y < DRYMIN - 0.6) y = DRYMIN - 0.6;
+            if (y > DRYMAX + 0.6) y = DRYMAX + 0.6;
+            drX[i] = x; drY[i] = y; drTh[i] = DrWrap(th); drV[i] = v;
+            int prev = (drHp - 1 + DRH) % DRH;
+            double pvx = drHx[i][prev], pvy = drHy[i][prev];
+            drHx[i][drHp] = x; drHy[i][drHp] = y;
+            drHl[i][drHp] = drHl[i][prev] + Math.Sqrt((x - pvx) * (x - pvx) + (y - pvy) * (y - pvy));
+        }
+    }
+    static void DrBody()
+    {   // segment positions by arc length back along the history
+        for (int i = 0; i < DRN; i++)
+        {
+            double L0 = drHl[i][drHp]; int idx = drHp, back = 0;
+            for (int j = 0; j < DRL; j++)
+            {
+                double target = L0 - j * DRSEG;
+                while (back < DRH - 2 && drHl[i][idx] > target) { idx = (idx - 1 + DRH) % DRH; back++; }
+                int nxt = (idx + 1) % DRH;
+                double la = drHl[i][idx], lb = drHl[i][nxt];
+                double f = (back == 0 || lb - la < 1e-9) ? 0.0 : Clamp01((target - la) / (lb - la));
+                drSx[i][j] = drHx[i][idx] + (drHx[i][nxt] - drHx[i][idx]) * f;
+                drSy[i][j] = drHy[i][idx] + (drHy[i][nxt] - drHy[i][idx]) * f;
+            }
+        }
+    }
+    static void DrRunTo(double t)
+    {
+        if (drT < 0 || t < drT - 1) DrInit();
+        int guard = 0;
+        while (drT + DRDT <= t && guard++ < 2400) DrStep();
+        if (drT + DRDT <= t) drT = t; // after a long pause, skip ahead instead of replaying
+        DrBody();
+    }
+    static void DrKey(double x, double y, double t, List<double[]> cols, double[] c)
+    {
+        double[] bg = cols[0];
+        c[0] = bg[0]; c[1] = bg[1]; c[2] = bg[2];
+        for (int i = 0; i < DRN; i++)
+        {
+            double[] body = cols.Count > 1 + 2 * i ? cols[1 + 2 * i] : cols[1];
+            double[] head = cols.Count > 2 + 2 * i ? cols[2 + 2 * i] : body;
+            double ib = 0.0, ih = 0.0;
+            for (int j = 0; j < DRL; j++)
+            {
+                double dx = x - drSx[i][j], dy = y - drSy[i][j], d2 = dx * dx + dy * dy;
+                if (d2 > 4.0) continue;
+                double sig = 0.66 - 0.24 * j / (DRL - 1);
+                double w = 1.0 - 0.6 * j / (DRL - 1);
+                double v = Math.Exp(-d2 / (sig * sig)) * w;
+                if (j == 0) ih = v;
+                else if (v > ib) ib = v;
+            }
+            Mix(c, body, Clamp01(ib), c);
+            Mix(c, head, Clamp01(ih), c);
+        }
+        // pearl: one bright key with a gentle pulse (no halo: it would grey the red bodies)
+        double px, py; DrPearl(t, out px, out py);
+        double ddx = x - px, ddy = y - py, dd2 = ddx * ddx + ddy * ddy;
+        if (dd2 < 2.5)
+        {
+            double[] pearl = cols.Count > 5 ? cols[5] : new double[] { 255, 255, 255 };
+            double pulse = 0.82 + 0.18 * Math.Sin(5.0 * t);
+            Mix(c, pearl, Clamp01((1.15 - Math.Sqrt(dd2)) / 0.55) * pulse, c);   // flat top: still bright between key centres
+        }
+    }
+
+
+    // ---- "ecg" (心电): a heartbeat trace. The pen sits at the right edge column, the strip scrolls left at ECV keys/s,
+    // every ECTB seconds a P-QRS-T complex enters and races across the board; the whole board pulses on each R peak.
+    // cols = bg, trace, pen. Deterministic in t, no state. Period ECTB = 0.8 s (75 bpm), strip speed 10.5 keys/s.
+    const double ECV = 10.5, ECTB = 0.8, ECXP = 15.5, ECY0 = 3.2, ECDX = 0.05;
+    static double EcBump(double p, double a, double b, double h)
+    {   // half-sine bump of height h between phases a..b (0 outside)
+        if (p <= a || p >= b) return 0.0;
+        return h * Math.Sin((p - a) / (b - a) * Math.PI);
+    }
+    static double EcWave(double tau)
+    {   // trace row as a function of absolute time; rows grow downwards so spikes 'up' are negative
+        double p = tau / ECTB - Math.Floor(tau / ECTB);
+        double y = ECY0;
+        y -= EcBump(p, 0.08, 0.22, 0.7);      // P
+        y += EcBump(p, 0.27, 0.31, 0.5);      // Q
+        y -= EcBump(p, 0.31, 0.40, 3.7);      // R  (up to row -0.5)
+        y += EcBump(p, 0.40, 0.47, 2.4);      // S  (down to row 5.6)
+        y -= EcBump(p, 0.54, 0.76, 1.2);      // T
+        y += 0.22 * Math.Sin(tau * 17.0) + 0.12 * Math.Sin(tau * 39.0);   // baseline ripple so the flat part visibly scrolls
+        return y;
+    }
+    static double EcSeg(double px, double py, double ax, double ay, double bx, double by)
+    {   // squared distance from point to segment a-b
+        double vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
+        double vv = vx * vx + vy * vy;
+        double u = vv < 1e-12 ? 0.0 : Clamp01((wx * vx + wy * vy) / vv);
+        double dx = wx - u * vx, dy = wy - u * vy;
+        return dx * dx + dy * dy;
+    }
+    static void EcKey(double x, double y, double t, List<double[]> cols, double[] c)
+    {
+        double[] bg = cols[0], main = cols.Count > 1 ? cols[1] : cols[0], hot = cols.Count > 2 ? cols[2] : main;
+        // board pulse on every R peak (R is at beat phase 0.355)
+        double pb = t / ECTB + 1 - 0.355; pb = pb - Math.Floor(pb);
+        double flash = Math.Exp(-pb * ECTB / 0.13);
+        Mix(bg, main, 0.22 * flash, c);
+        // trace: polyline of the strip within +-0.8 keys of the key centre
+        double best = 0.0;
+        int n = (int)Math.Round(1.6 / ECDX);
+        double xa = x - 0.8, ya = EcWave(t - (ECXP - xa) / ECV);
+        for (int i = 0; i < n; i++)
+        {
+            double xb = xa + ECDX, yb = EcWave(t - (ECXP - xb) / ECV);
+            double d2 = EcSeg(x, y, xa, ya, xb, yb);
+            double xm = (xa + xb) / 2;
+            double w = Math.Exp(-Math.Pow((xm - x) / 0.62, 4));          // the key only sees its own column
+            double v = Math.Exp(-d2 / 0.27) * w;
+            if (v > best) best = v;
+            xa = xb; ya = yb;
+        }
+        double age = (ECXP - x) / ECV;                                   // seconds since this column was drawn
+        double fade = 0.28 + 0.72 * Math.Exp(-age / 0.9);
+        Mix(c, main, Clamp01(best * fade), c);
+        // pen: hot dot where the fresh signal enters
+        double ddx = x - ECXP, ddy = y - EcWave(t);
+        double ih = Math.Exp(-(ddx * ddx + ddy * ddy) / 0.36);
+        Mix(c, hot, Clamp01(ih), c);
+    }
+
+    
+    // ---- "ecg" v2: the heartbeat reacts to typing. AzKeyRate gives a target level 0 (no input), 1 (typing), 2 (heavy typing);
+    // the level I is smoothed and drives heart rate, strip speed, waveform shape and the board pulse.
+    // Because speed and rate change over time, the strip is kept as a short history of (time, strip position, beat phase, level)
+    // sampled every frame; a key looks up the history at its strip position and evaluates the wave at the interpolated beat phase,
+    // so spikes stay sharp (sub-frame) even while the strip accelerates.
+    static List<double> e2T = new List<double>(), e2S = new List<double>(), e2P = new List<double>(), e2I = new List<double>();
+    static double e2Last = -1, e2Snow, e2Pnow, e2Inow, e2Vnow, e2PerNow;
+    static double E2Lerp(double i, double a0, double a1, double a2) { return i <= 1 ? a0 + (a1 - a0) * Math.Max(0, i) : a1 + (a2 - a1) * Math.Min(1, i - 1); }
+    static double E2Speed(double i) { return E2Lerp(i, 6.5, 10.5, 15.5); }          // strip speed, keys/s
+    static double E2Period(double i) { return 60.0 / E2Lerp(i, 62, 100, 165); }     // seconds per beat
+    static void E2Update(double t)
+    {
+        double target = AzKeyRate.Level();
+        if (e2Last < 0 || t < e2Last || t - e2Last > 1.0)
+        {
+            e2T.Clear(); e2S.Clear(); e2P.Clear(); e2I.Clear();
+            e2Inow = target; e2Snow = 0; e2Pnow = 0;
+            double v0 = E2Speed(e2Inow), per0 = E2Period(e2Inow);
+            e2T.Add(t - 8); e2S.Add(-v0 * 8); e2P.Add(-8 / per0); e2I.Add(e2Inow);
+        }
+        else
+        {
+            double dt = t - e2Last;
+            double tau = target > e2Inow ? 0.45 : 1.3;                                  // speed up fast, calm down slowly
+            e2Inow += (target - e2Inow) * (1 - Math.Exp(-dt / tau));
+            e2Snow += E2Speed(e2Inow) * dt;
+            e2Pnow += dt / E2Period(e2Inow);
+        }
+        e2Vnow = E2Speed(e2Inow); e2PerNow = E2Period(e2Inow);
+        e2T.Add(t); e2S.Add(e2Snow); e2P.Add(e2Pnow); e2I.Add(e2Inow);
+        int drop = 0;
+        while (drop < e2T.Count - 2 && e2T[drop + 1] < t - 8) drop++;
+        if (drop > 0) { e2T.RemoveRange(0, drop); e2S.RemoveRange(0, drop); e2P.RemoveRange(0, drop); e2I.RemoveRange(0, drop); }
+        e2Last = t;
+    }
+    static void E2Lookup(double s, out double tm, out double ph, out double lv)
+    {   // history sample at strip position s (linear interpolation between frames)
+        int n = e2S.Count;
+        if (s <= e2S[0]) { tm = e2T[0]; ph = e2P[0]; lv = e2I[0]; return; }
+        if (s >= e2S[n - 1]) { tm = e2T[n - 1]; ph = e2P[n - 1]; lv = e2I[n - 1]; return; }
+        int lo = 0, hi = n - 1;
+        while (hi - lo > 1) { int m = (lo + hi) >> 1; if (e2S[m] <= s) lo = m; else hi = m; }
+        double ds = e2S[hi] - e2S[lo], u = ds < 1e-9 ? 0 : (s - e2S[lo]) / ds;
+        tm = e2T[lo] + (e2T[hi] - e2T[lo]) * u; ph = e2P[lo] + (e2P[hi] - e2P[lo]) * u; lv = e2I[lo] + (e2I[hi] - e2I[lo]) * u;
+    }
+    static double E2Bump(double p, double c, double w, double h) { return EcBump(p, c - w / 2, c + w / 2, h); }
+    static double E2Wave(double ph, double lv, double tm)
+    {   // trace row; level 0 = calm sinus, 1 = the original trace, 2 = racing: taller R, deeper S, sharper T, P fading into T, noisier
+        double p = ph - Math.Floor(ph);
+        double per = E2Period(lv);
+        double k = Math.Sqrt(0.8 / per);                       // keep QRS readable when the beat gets short
+        double y = ECY0;
+        y -= E2Bump(p, 0.15, 0.14, E2Lerp(lv, 0.6, 0.7, 0.35));             // P
+        y += E2Bump(p, 0.29, 0.04 * k, E2Lerp(lv, 0.35, 0.5, 0.8));         // Q
+        y -= E2Bump(p, 0.355, 0.09 * k, E2Lerp(lv, 2.9, 3.7, 4.3));         // R
+        y += E2Bump(p, 0.355 + 0.045 * k + 0.035 * k, 0.07 * k, E2Lerp(lv, 1.6, 2.4, 2.9));   // S
+        y -= E2Bump(p, 0.65, E2Lerp(lv, 0.24, 0.22, 0.16), E2Lerp(lv, 0.9, 1.2, 1.5));        // T
+        double rip = E2Lerp(lv, 0.16, 0.22, 0.34);
+        y += rip * Math.Sin(tm * 17.0) + rip * 0.55 * Math.Sin(tm * 39.0) + E2Lerp(lv, 0, 0, 0.18) * Math.Sin(tm * 71.0);
+        return y;
+    }
+    static void E2Key(double x, double y, double t, List<double[]> cols, double[] c)
+    {
+        double[] bg = cols[0], main = cols.Count > 1 ? cols[1] : cols[0], hot = cols.Count > 2 ? cols[2] : main;
+        // board pulse on each R peak, stronger and snappier when racing
+        double pb = e2Pnow - 0.355; pb = pb - Math.Floor(pb);
+        double flash = Math.Exp(-pb * e2PerNow / E2Lerp(e2Inow, 0.16, 0.13, 0.10));
+        Mix(bg, main, E2Lerp(e2Inow, 0.12, 0.22, 0.38) * flash, c);
+        double best = 0.0, bestAge = 0.0;
+        int n = (int)Math.Round(1.6 / ECDX);
+        double xa = x - 0.8, tm, ph, lv;
+        E2Lookup(e2Snow - (ECXP - xa), out tm, out ph, out lv);
+        double ya = E2Wave(ph, lv, tm), ta = tm;
+        for (int i = 0; i < n; i++)
+        {
+            double xb = xa + ECDX;
+            E2Lookup(e2Snow - (ECXP - xb), out tm, out ph, out lv);
+            double yb = E2Wave(ph, lv, tm);
+            double d2 = EcSeg(x, y, xa, ya, xb, yb);
+            double xm = (xa + xb) / 2;
+            double w = Math.Exp(-Math.Pow((xm - x) / 0.62, 4));
+            double v = Math.Exp(-d2 / 0.27) * w;
+            if (v > best) { best = v; bestAge = t - (ta + tm) / 2; }
+            xa = xb; ya = yb; ta = tm;
+        }
+        double fade = 0.28 + 0.72 * Math.Exp(-Math.Max(0, bestAge) / 0.9);
+        Mix(c, main, Clamp01(best * fade), c);
+        double ddx = x - ECXP, ddy = y - E2Wave(e2Pnow, e2Inow, t);
+        double ih = Math.Exp(-(ddx * ddx + ddy * ddy) / E2Lerp(e2Inow, 0.30, 0.36, 0.50));
+        Mix(c, hot, Clamp01(ih), c);
+    }
+
+    // ---- classic rainbow family (Aura-style, but rendered smoothly at 30 fps): full-saturation HSV spectrum
+    // ---- official Gear Link "Rainbow" gradient presets as a smooth scrolling wave: cols[1..] are the gradient stops, cyclic
+    static void GwColor(double u, List<double[]> cols, double[] o)
+    {
+        int k = cols.Count - 1;
+        if (k < 1) { o[0] = cols[0][0]; o[1] = cols[0][1]; o[2] = cols[0][2]; return; }
+        double p = (u - Math.Floor(u)) * k; int i = (int)p; if (i >= k) i = k - 1; double f = p - i;
+        double[] a = cols[1 + i], b = cols[1 + (i + 1) % k];
+        o[0] = a[0] + (b[0] - a[0]) * f; o[1] = a[1] + (b[1] - a[1]) * f; o[2] = a[2] + (b[2] - a[2]) * f;
+    }
+    static void RbHue(double h, double[] o)
+    {
+        h = (h - Math.Floor(h)) * 6.0; int i = (int)h; double f = h - i;
+        double q = 255 * (1 - f), p = 255 * f;
+        switch (i % 6)
+        {
+            case 0: o[0] = 255; o[1] = p; o[2] = 0; break;
+            case 1: o[0] = q; o[1] = 255; o[2] = 0; break;
+            case 2: o[0] = 0; o[1] = 255; o[2] = p; break;
+            case 3: o[0] = 0; o[1] = q; o[2] = 255; break;
+            case 4: o[0] = p; o[1] = 0; o[2] = 255; break;
+            default: o[0] = 255; o[1] = 0; o[2] = q; break;
+        }
+    }
+
+    // =====================================================================================================
+    //  KALEIDOSCOPE (万花筒) — paste the helper block inside `public static class AzFx` (e.g. right above
+    //  `Render`), and the `case` blocks into the switch in Render. C# 5 / .NET Framework safe (Add-Type in
+    //  PS 5.1). Uses only System, System.Collections.Generic, Math and the existing AzFx helpers
+    //  (Names, Hash, Mix, Clamp01). Helper prefix: Kl* / KL*.
+    //
+    //  Both effects look at the board through two crossed mirrors plus their diagonals (dihedral D4: 8 mirrored
+    //  wedges of 45 degrees) centred on KLCX, KLCY. Rows are stretched by KLAY so the 16 x 6 board becomes a
+    //  roughly square field: mirror lines are the horizontal and vertical axes through the centre and the two
+    //  "diagonals" that run 2 keys across per row. Every key folds its position into one wedge and samples a
+    //  moving scene there, so the picture is always exactly left-right and top-bottom symmetric.
+    //  cols = bg, c1 .. cN (N = 3..5 recommended, any N >= 1 works). Colours are never blended with each other:
+    //  each facet is one pure palette colour, and facets are separated by thin seams that fade to bg (like the
+    //  lead lines of stained glass), so there are no muddy in-between tints. Deterministic in t, no state.
+    // =====================================================================================================
+    const double KLCX = 8.0, KLCY = 2.5, KLAY = 2.0;          // mirror centre (key units, rows) and row stretch
+    static double KlWarp(double t) { return t + 0.5 * Math.Sin(0.9 * t); }     // eased surge: flow speed x0.55 .. x1.45 every 7 s, never stops
+    static double KlSm(double v) { v = Clamp01(v); return v * v * (3 - 2 * v); }
+    static void KlFold(double dx, double dy, out double r, out double a)
+    {   // polar position folded into the first 45-degree wedge: a = 0 on the axes, PI/4 on the diagonals
+        const double W = Math.PI / 4;
+        r = Math.Sqrt(dx * dx + dy * dy);
+        a = Math.Atan2(dy, dx); a = a - Math.Floor(a / (2 * W)) * 2 * W; if (a > W) a = 2 * W - a;
+    }
+
+    // ---- "kaleido" (万花筒): a blooming mandala. Colour bands are born at the centre and stream outward; the band
+    // outline is a flower r * F(a) = const whose 4-petal and 8-petal harmonics swell and flip sign, so the nested
+    // shapes morph  + flower -> diamond -> box -> X flower -> 8-point star ...  while a phase lag along the radius
+    // makes the inner and outer shapes differ (a diamond inside a butterfly inside a box).
+    // Band width KLL keys on average (2.0 .. 7.6 with the petals), flow KLV bands/s = 4.5 keys/s average
+    // (2.5 .. 6.5 with the surge; 1.6 .. 15.5 at the petal extremes), one new band every 0.71 s on average.
+    const double KLL = 3.2, KLV = 1.4, KLB4 = 0.42, KLB8 = 0.16, KLSEAM = 0.40;
+    static void KlBloomKey(int k, double x, double y, double t, List<double[]> cols, double[] c)
+    {
+        int m = cols.Count - 1;
+        if (m < 1) { c[0] = cols[0][0]; c[1] = cols[0][1]; c[2] = cols[0][2]; return; }
+        double xs = Names[k] == "Space" ? KLCX : x, r, a;        // the space bar shows the colour on the vertical axis
+        KlFold(xs - KLCX, (y - KLCY) * KLAY, out r, out a);
+        double q = r / (1 + r / 6), dq = 1 / ((1 + r / 6) * (1 + r / 6));      // saturating radius for the phase lag
+        double p4 = 0.5 * t - 1.2 * q, p8 = 0.37 * t + 1.0 - 0.8 * q;
+        double b4 = KLB4 * Math.Sin(p4), b8 = KLB8 * Math.Sin(p8), c4 = Math.Cos(4 * a), c8 = Math.Cos(8 * a);
+        double F = 1 + b4 * c4 + b8 * c8;                                       // 0.42 .. 1.58, always > 0
+        double f = r * F / KLL - KLV * KlWarp(t);
+        // seam: distance (keys) to the nearest band edge = phase distance / |grad f|
+        double Fa = -4 * b4 * Math.Sin(4 * a) - 8 * b8 * Math.Sin(8 * a);
+        double Fr = (-1.2 * KLB4 * Math.Cos(p4) * c4 - 0.8 * KLB8 * Math.Cos(p8) * c8) * dq;
+        double gr = F + r * Fr, gn = Math.Sqrt(gr * gr + Fa * Fa);
+        double fl = Math.Floor(f), fr = f - fl;
+        double dist = Math.Min(fr, 1 - fr) * KLL / Math.Max(0.3, gn);
+        int idx = (int)((fl % m + m) % m);
+        Mix(cols[0], cols[1 + idx], KlSm(dist / KLSEAM), c);
+    }
+
+    // ---- "kaleido-glass" (万花筒·碎玻璃): the classic tumbling-chips view. The scene is an endless sheet of glass
+    // shards (Voronoi cells of a jittered lattice, every seed wobbling on its own little orbit) that slides and
+    // slowly turns under the mirrors, so shards split off the mirror lines, drift, and merge into their own
+    // reflections. Sheet speed 5 keys/s average (2.6 .. 7.8 with the surge), the slide direction turns relative
+    // to the mirrors once every ~22 s: bloom outward -> swirl -> collapse inward -> swirl.
+    const double KLCELL = 4.0, KLEDGE = 0.75;
+    static void KlGlass(double px, double py, double t, List<double[]> cols, double[] o)
+    {
+        int m = cols.Count - 1;
+        double gx = px / KLCELL, gy = py / KLCELL; int ix = (int)Math.Floor(gx), iy = (int)Math.Floor(gy);
+        double d1 = 1e9, d2 = 1e9; int c1 = 0;
+        for (int j = -1; j <= 1; j++)
+            for (int i = -1; i <= 1; i++)
+            {
+                int cx = ix + i, cy = iy + j;
+                double h1 = Hash(cx, cy), h2 = Hash(cx + 911, cy - 357);
+                double sx = cx + 0.5 + 0.24 * Math.Sin(t * (0.6 + 0.6 * h2) + h1 * 6.2832);
+                double sy = cy + 0.5 + 0.24 * Math.Cos(t * (0.6 + 0.6 * h1) + h2 * 6.2832);
+                double ex = (gx - sx) * KLCELL, ey = (gy - sy) * KLCELL, d = Math.Sqrt(ex * ex + ey * ey);
+                if (d < d1) { d2 = d1; d1 = d; c1 = m == 2 ? cx + cy : cx + 2 * cy; } else if (d < d2) d2 = d;
+            }
+        c1 = (c1 % m + m) % m;                                   // lattice colouring: neighbouring shards differ
+        Mix(cols[0], cols[1 + c1], KlSm((d2 - d1) / KLEDGE), o);
+    }
+    static void KlGlassKey(int k, double x, double y, double t, List<double[]> cols, double[] c)
+    {
+        if (cols.Count < 2) { c[0] = cols[0][0]; c[1] = cols[0][1]; c[2] = cols[0][2]; return; }
+        double s = KlWarp(t), ph = -0.14 * s, cs = Math.Cos(ph), sn = Math.Sin(ph);
+        double ox = 36 * Math.Cos(0.14 * s) + 0.35 * s, oy = 36 * Math.Sin(0.14 * s);      // sheet offset: big circle + slow drift (never repeats)
+        double xs = Names[k] == "Space" ? KLCX : x, r, a;
+        KlFold(xs - KLCX, (y - KLCY) * KLAY, out r, out a);
+        double u = r * Math.Cos(a), v = r * Math.Sin(a);
+        KlGlass(u * cs - v * sn + ox, u * sn + v * cs + oy, t, cols, c);
+    }
+
+    // ===================== case blocks for the switch (effect) in Render =====================
+
+    // =====================================================================================================
+    //  KALEIDOSCOPE VI (万花筒 VI · 乱花) — v1's stained glass, turned. Paste the helper block inside
+    //  `public static class AzFx` (e.g. right above `Render`) and the `case` block into the switch in Render.
+    //  Independent of the earlier kaleido*.cs files (own helpers, prefix K6*).
+    //  C# 5 / .NET Framework safe; uses only System, System.Collections.Generic, Math and AzFx's Names, Hash,
+    //  Mix, Clamp01.
+    //
+    //  This one is an actual kaleidoscope: an object cell full of glass chips that turns behind fixed mirrors.
+    //    - Mirrors: the same eight-way mirror as v1 (cross + diagonals through the board centre, rows stretched
+    //      by K6AY). Every key folds into one 45-degree wedge and looks at the object cell there.
+    //    - Object cell: K6N chips. Each chip is born near the centre, drifts outward (diffusion) while the whole
+    //      cell turns (rotation), and dies at the rim; then it is reborn with a new colour, angle and spin. Births
+    //      go round 7 spokes in turn, so the chips lie on a loose spiral and neighbours get different colours.
+    //      The picture is the Voronoi mosaic of the live chips, one pure palette colour per chip, dark lead
+    //      between them: the look of v1's kaleido-glass.
+    //    - Because the cell turns behind fixed mirrors, shards are carried sideways across each wedge: they split
+    //      off one mirror line, cross, and are squeezed flat against the next one until they vanish into their own
+    //      reflection. Chips near the centre turn faster than those at the rim and each has its own spin and pace, so they overtake and
+    //      shear past each other (disorder).
+    //    - Sparks: K6M small bright fragments that flash into existence anywhere outside the centre and are gone
+    //      within about a second.
+    //  cols = bg (the lead), chip colours ..., and optionally white (or any colour with almost no saturation) as
+    //  the LAST entry: that one is used for the sparks only. Without it the sparks use the chip colours.
+    //  The chip and spark positions are worked out once per frame (when key 0 is rendered) from t alone, so the
+    //  effect is deterministic in t and keeps no history.
+    // =====================================================================================================
+    const double K6CX = 8.0, K6CY = 2.5, K6AY = 2.0;       // mirror centre, row stretch (as v1)
+    const int K6N = 42, K6M = 10;                          // chips, sparks
+    const double K6RMAX = 10.4;                            // radius (keys) at which a chip dies; the corners are at 9.4
+    const double K6OMEGA = 0.48;                           // the cell turns at this many rad/s on average (13 s per turn; x0.55 .. x1.45 with the surge)
+    const double K6SPIN = 0.22;                            // each chip adds its own spin of up to +- half of this (rad/s)
+    const double K6SHEAR = 0.6;                            // chips turn up to this much faster than the cell near the centre and as much slower at the rim
+    const double K6LIFE = 9.5;                             // seconds a chip takes from the centre to the rim; one chip is born every K6LIFE / K6N s
+    const double K6POW = 0.45, K6PVAR = 0.15;               // radius = K6RMAX * age ^ (K6POW .. K6POW + K6PVAR): quick out of the centre, slower at the rim, each chip at its own pace
+    const double K6PEN = 4.5;                              // how strongly a chip is held back while it is being born / dying (keys)
+    const double K6EDGE = 0.5;                             // lead width (keys)
+    const double K6SR = 1.25;                              // largest spark radius (keys)
+    static double k6T = double.NaN;
+    static double[] k6X = new double[K6N], k6Y = new double[K6N], k6P = new double[K6N]; static int[] k6C = new int[K6N];
+    static double[] k6SX = new double[K6M], k6SY = new double[K6M], k6SRad = new double[K6M]; static int[] k6SC = new int[K6M];
+    static double K6Sm(double v) { v = Clamp01(v); return v * v * (3 - 2 * v); }
+    static double K6Turn(double t) { return K6OMEGA * (t + 0.9 * Math.Sin(0.5 * t)); }      // angle of the object cell: eased surge, never stops or reverses
+    static void K6Update(double t, int m)
+    {   // where every chip and spark is at time t
+        k6T = t; double turn = K6Turn(t);
+        const int S = 7;                                     // spokes the births go round in turn; 7 gave the best colour mix for 4 and 5 chip colours
+        for (int i = 0; i < K6N; i++)
+        {
+            double life = K6LIFE, u = t / life + (i + 0.5) / K6N, gf = Math.Floor(u), a = u - gf; int g = (int)gf;      // births are evenly spaced, in the order i
+            double h1 = Hash(i * 131 + 7, g), h2 = Hash(i * 57 + 3, g + 1000), h3 = Hash(i * 29 + 11, g + 2000), h4 = Hash(i * 17 + 5, g + 3000);
+            double r = K6RMAX * Math.Pow(a, K6POW + K6PVAR * h4) + 0.45 * Math.Sin(1.7 * t + 6.2832 * h3);
+            long b = (long)g * K6N + i;                                                         // birth number
+            double th = 6.2832 * (((b % S + S) % S) + 0.6 * (h1 - 0.5)) / S + turn + (K6SPIN * (h2 - 0.5) + K6OMEGA * K6SHEAR * (1 - a)) * a * life;
+            k6X[i] = r * Math.Cos(th); k6Y[i] = r * Math.Sin(th);
+            k6P[i] = K6PEN * (1 - K6Sm(a / 0.18)) + K6PEN * K6Sm((a - 0.8) / 0.2) + 1.0 * (h3 - 0.5);     // + : smaller shard, - : bigger shard
+            k6C[i] = m < 1 ? 0 : (int)((b % m + m) % m);                                         // colours in birth order
+        }
+        for (int j = 0; j < K6M; j++)
+        {
+            double life = 0.7 + 0.7 * Hash(j, 333), u = t / life + Hash(j, 555), gf = Math.Floor(u), a = u - gf; int g = (int)gf;
+            double h1 = Hash(j * 71 + 13, g), h2 = Hash(j * 37 + 19, g + 500), h3 = Hash(j * 23 + 29, g + 900);
+            double r = 3.5 + 7.0 * h2, th = 6.2832 * h1 + turn;
+            k6SX[j] = r * Math.Cos(th); k6SY[j] = r * Math.Sin(th);
+            k6SRad[j] = K6SR * (0.6 + 0.4 * h3) * Math.Sin(Math.PI * a);
+            k6SC[j] = m < 1 ? 0 : (int)(h3 * 977) % m;
+        }
+    }
+    static void K6Key(int k, double x, double y, double t, List<double[]> cols, double[] c)
+    {
+        int K = cols.Count - 1;
+        if (K < 1) { c[0] = cols[0][0]; c[1] = cols[0][1]; c[2] = cols[0][2]; return; }
+        double[] last = cols[K];
+        bool spk = K >= 2 && Math.Max(last[0], Math.Max(last[1], last[2])) - Math.Min(last[0], Math.Min(last[1], last[2])) < 26;   // last entry = spark colour
+        int m = spk ? K - 1 : K;
+        if (k == 0 || t != k6T) K6Update(t, m);
+        // fold the key into the first wedge
+        double dx = (Names[k] == "Space" ? K6CX : x) - K6CX, dy = (y - K6CY) * K6AY, r = Math.Sqrt(dx * dx + dy * dy), a = Math.Atan2(dy, dx);
+        const double W = Math.PI / 4; a = a - Math.Floor(a / (2 * W)) * 2 * W; if (a > W) a = 2 * W - a;
+        double px = r * Math.Cos(a), py = r * Math.Sin(a);
+        // nearest and second nearest chip (distance + the chip's hold-back)
+        double d1 = 1e9, d2 = 1e9; int c1 = 0;
+        for (int i = 0; i < K6N; i++)
+        {
+            double ex = px - k6X[i], ey = py - k6Y[i], d = Math.Sqrt(ex * ex + ey * ey) + k6P[i];
+            if (d < d1) { d2 = d1; d1 = d; c1 = k6C[i]; } else if (d < d2) d2 = d;
+        }
+        Mix(cols[0], cols[1 + c1], K6Sm((d2 - d1) / K6EDGE), c);
+        // sparks: a small bright fragment with a dark outline, on top
+        for (int j = 0; j < K6M; j++)
+        {
+            double rad = k6SRad[j]; if (rad < 0.05) continue;
+            double ex = px - k6SX[j], ey = py - k6SY[j], d = Math.Sqrt(ex * ex + ey * ey);
+            if (d > rad + 0.35) continue;
+            Mix(c, cols[0], K6Sm((rad + 0.35 - d) / 0.35), c);
+            Mix(c, spk ? last : cols[1 + k6SC[j]], K6Sm((rad - d) / 0.45), c);
+        }
+    }
+
+    // ===================== case blocks for the switch (effect) in Render =====================
+    // effect = galaxy | flow | breathe | rain | pulse | fire ; colors = palette ; speed multiplier
+    public static void Render(string effect, double t, List<double[]> cols, byte[] outRgb, double[] state)
+    {
+        double[] c = new double[3]; double[] tmp = new double[3];
+        double[] c0 = cols[0]; double[] c1 = cols.Count > 1 ? cols[1] : cols[0]; double[] c2 = cols.Count > 2 ? cols[2] : c1;
+        for (int k = 0; k < N; k++)
+        {
+            double x = X[k], y = Row[k];
+            switch (effect)
+            {
+                case "galaxy":
+                {   // background c0, slow shimmer band of c1, twinkling stars of c2
+                    double band = 0.5 + 0.5 * Math.Sin(x * 0.45 - y * 0.6 - t * 0.9);
+                    Mix(c0, c1, 0.35 * band * band, c);
+                    int slot = (int)Math.Floor(t * 0.7 + Hash(k, 7) * 10);
+                    double r = Hash(k, slot);
+                    if (r > 0.72)
+                    {
+                        double ph = Frac(t * 0.7 + Hash(k, 7) * 10);
+                        double tw = Math.Sin(ph * Math.PI); tw = tw * tw;
+                        Mix(c, c2, tw, c);
+                    }
+                    break;
+                }
+                case "flow":
+                {   // palette gradient flowing diagonally
+                    Pal(cols, x / 16.0 + y * 0.05 - t * 0.12, c);
+                    break;
+                }
+                case "breathe":
+                {   // two-tone breathing with left->right phase offset
+                    double b = 0.5 + 0.5 * Math.Sin(t * 1.6 - x * 0.18);
+                    Mix(c0, c1, b, c);
+                    break;
+                }
+                case "rain":
+                {   // falling drops per column on background c0, head c2 tail c1
+                    int col = (int)Math.Floor(x);
+                    double sp = 2.2 + 2.5 * Hash(col, 3);
+                    double head = Frac(t * sp / 8.0 + Hash(col, 11)) * 8.0 - 1.0;
+                    double d = head - y;
+                    c[0] = c0[0]; c[1] = c0[1]; c[2] = c0[2];
+                    if (d >= 0 && d < 3) { Mix(c1, c0, d / 3.0, tmp); c[0] = tmp[0]; c[1] = tmp[1]; c[2] = tmp[2]; if (d < 0.6) Mix(c, c2, 1 - d / 0.6, c); }
+                    break;
+                }
+                case "pulse":
+                {   // rings expanding from the keyboard centre
+                    double dx = x - 7.5, dy = (y - 2.8) * 1.3;
+                    double dist = Math.Sqrt(dx * dx + dy * dy);
+                    double ring = Frac(dist / 6.0 - t * 0.5);
+                    double w = Math.Exp(-Math.Pow((ring - 0.15) / 0.09, 2));
+                    Pal(cols.Count > 2 ? cols.GetRange(1, cols.Count - 1) : cols, dist / 9.0 - t * 0.1, tmp);
+                    Mix(c0, tmp, Clamp01(w), c);
+                    break;
+                }
+                case "fire":
+                {   // heat rising from the bottom rows: c0 dark, c1 mid, c2 hot
+                    double n = Hash((int)Math.Floor(x * 2), (int)Math.Floor(t * 8)) * 0.5 + Hash((int)Math.Floor(x * 2), (int)Math.Floor(t * 8) + 1) * 0.5;
+                    double h = Clamp01((y / 5.0) * 1.15 - 0.25 + 0.35 * (n - 0.5) + 0.12 * Math.Sin(t * 3 + x));
+                    if (h < 0.5) Mix(c0, c1, h * 2, c); else Mix(c1, c2, (h - 0.5) * 2, c);
+                    break;
+                }
+                case "wheel":
+                {
+                    if (k == 0) WheelState(t, out wS, out wV, out wFlash);
+                    WheelKey(x, y, cols, c);
+                    break;
+                }
+                case "orb":
+                {
+                    if (k == 0) OrbRunTo(t);
+                    OrbKey(x, y, cols, c);
+                    break;
+                }
+                case "balls":
+                {
+                    if (k == 0) BallsRunTo(t);
+                    BallsKey(x, y, cols, c);
+                    break;
+                }
+                case "glitch":
+                {   // big-pixel starry night, 1x1..5x5 "stars", hard glitch flicker: cols = bg, main, accent, spark
+                    double[] bg = c0, main = c1, acc = c2, spark = cols.Count > 3 ? cols[3] : c2;
+                    int g = (int)Math.Floor(t * 15);
+                    if (k == 0) GlitchStars(t);
+                    int bs = (int)Math.Floor(t / 5.3); double db = t - (bs * 5.3 + Hash(bs, 77) * 3.5);
+                    if (db >= 0 && db < 0.22)
+                    {
+                        double rn = Hash(k, g);
+                        double[] nc = rn > 0.85 ? spark : rn > 0.5 ? main : rn > 0.3 ? acc : bg;
+                        c[0] = nc[0]; c[1] = nc[1]; c[2] = nc[2]; break;
+                    }
+                    if (db >= 0.22 && db < 0.34) { c[0] = 0; c[1] = 0; c[2] = 0; break; }
+                    int tk = (int)Math.Floor(t * 4); int yi = (int)y; double shift = 0; bool tear = false;
+                    if (Hash(yi * 5, tk) > 0.86) { shift = Hash(yi, tk + 9) > 0.5 ? 2 : -2; tear = true; }
+                    double xs = x + shift, best = 0; double[] col = main;
+                    for (int i = 0; i < NStars; i++)
+                    {
+                        if (!(gsX[i] <= xs && xs < gsX[i] + gsW[i] && gsY[i] <= y && y < gsY[i] + gsH[i])) continue;
+                        double ph = gsPh[i], r2 = gsR[i], env; double[] cc = r2 < 0.62 ? main : r2 < 0.9 ? acc : spark;
+                        if (ph < 0.04) { env = 1; cc = spark; }
+                        else if (ph < 0.55) env = 0.85;
+                        else if (ph < 0.75) env = Math.Round((1 - (ph - 0.55) / 0.2) * 3) / 3 * 0.85;
+                        else continue;
+                        if (Hash(i * 7 + 3, g) > 0.82) env *= 0.15;
+                        if (env > best) { best = env; col = cc; }
+                    }
+                    if (Hash(k + 40, g) > 0.992) { best = 1; col = spark; }
+                    double sc = Frac(t * 0.35) * 8 - 1;
+                    if (Math.Abs(y - sc) < 0.5) Mix(bg, main, 0.12, tmp); else { tmp[0] = bg[0]; tmp[1] = bg[1]; tmp[2] = bg[2]; }
+                    Mix(tmp, col, best, c);
+                    if (tear) Mix(c, acc, 0.35, c);
+                    break;
+                }
+                case "audio":
+                {   // sound wave: centre column = now, older levels scroll outward; left half = L channel, right half = R
+                    if (k == 0) AudioTick(t);
+                    double dxc = x - 8.0; int back = (int)Math.Floor(Math.Abs(dxc) * 1.6);
+                    double lv = dxc < 0 ? Hist(histL, back) : Hist(histR, back);
+                    lv = Math.Pow(Clamp01(lv * 1.25), 0.7);
+                    double hgt = (5.0 - y) / 5.0;                 // 0 bottom row .. 1 top row
+                    double lit = Clamp01((lv - hgt) * 4 + 0.5);
+                    Pal(cols.Count > 2 ? cols.GetRange(1, cols.Count - 1) : cols, hgt * 0.9 + 0.02, tmp);
+                    Mix(c0, tmp, lit, c);
+                    break;
+                }
+
+                case "pendulum":
+                {
+                    PendulumKey(k, x, y, t, cols, c);
+                    break;
+                }
+                case "dragons":
+                {
+                    if (k == 0) DrRunTo(t);
+                    DrKey(x, y, t, cols, c);
+                    break;
+                }
+                case "ecg":
+                {
+                    if (k == 0) E2Update(t);
+                    E2Key(x, y, t, cols, c);
+                    break;
+                }
+                    case "gradwave":
+                {   // Gear Link gradient preset scrolling left -> right like the rainbow wave (~4 keys/s, one gradient across the board)
+                    GwColor(t * 0.25 - x / 16.0, cols, c);
+                    break;
+                }
+                    case "rainbow":
+                {   // classic rainbow wave: one full spectrum across the board, scrolling left -> right (~4 keys/s)
+                    RbHue(t * 0.25 - x / 16.0, c);
+                    break;
+                }
+                case "rainbow-diag":
+                {   // diagonal rainbow wave
+                    RbHue(t * 0.25 - (x + y * 1.3) / 20.0, c);
+                    break;
+                }
+                case "rainbow-ring":
+                {   // rainbow rings expanding from the centre
+                    double dx = x - 7.5, dy = (y - 2.5) * 1.1;
+                    RbHue(t * 0.3 - Math.Sqrt(dx * dx + dy * dy) / 9.0, c);
+                    break;
+                }
+                case "rainbow-spin":
+                {   // rainbow wheel rotating around the centre
+                    double dx = x - 7.5, dy = (y - 2.5) * 1.6;
+                    RbHue(Math.Atan2(dy, dx) / (2 * Math.PI) + t * 0.22, c);
+                    break;
+                }
+                case "colorcycle":
+                {   // the whole board glides through the spectrum together (12.5 s per lap)
+                    RbHue(t * 0.08, c);
+                    break;
+                }
+                case "kaleido":
+                {
+                    KlBloomKey(k, x, y, t, cols, c);
+                    break;
+                }
+                case "kaleido-glass":
+                {
+                    KlGlassKey(k, x, y, t, cols, c);
+                    break;
+                }
+                case "kaleido6":
+                {
+                    K6Key(k, x, y, t, cols, c);
+                    break;
+                }
+                default:
+                    c[0] = c0[0]; c[1] = c0[1]; c[2] = c0[2]; break;
+            }
+            outRgb[k * 3] = (byte)Math.Max(0, Math.Min(255, c[0]));
+            outRgb[k * 3 + 1] = (byte)Math.Max(0, Math.Min(255, c[1]));
+            outRgb[k * 3 + 2] = (byte)Math.Max(0, Math.Min(255, c[2]));
+        }
+    }
+
+    // run animation until stopFile exists or seconds elapse (<=0 = forever)
+    public static string Run(string effect, List<double[]> cols, double speed, double seconds, int fps, string stopFile)
+    {
+        using (var d = Open())
+        {
+            byte[] rgb = new byte[N * 3];
+            d.Drain();
+            var sw = Stopwatch.StartNew();
+            int frames = 0, fails = 0;
+            int frameMs = 1000 / Math.Max(1, fps);
+            while (true)
+            {
+                double t = sw.Elapsed.TotalSeconds * speed;
+                Render(effect, t, cols, rgb, null);
+                if (!SendFrame(d, rgb)) { fails++; if (fails > 50) return "too many failures"; Thread.Sleep(200); continue; }
+                frames++;
+                if (seconds > 0 && sw.Elapsed.TotalSeconds >= seconds) break;
+                if (stopFile != null && (frames % 10 == 0) && File.Exists(stopFile)) break;
+                int wait = frameMs - (int)(sw.ElapsedMilliseconds % frameMs);
+                Thread.Sleep(Math.Max(1, wait));
+            }
+            return string.Format("frames={0} secs={1:F1} fps={2:F1} fails={3}", frames, sw.Elapsed.TotalSeconds, frames / sw.Elapsed.TotalSeconds, fails);
+        }
+    }
+}
+
+// Windows Core Audio peak meter (default render device). Read-only loudness, no audio data captured.
+public static class AzAudio
+{
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumeratorCo { }
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceEnumerator { int EnumAudioEndpoints(int f, int m, out IntPtr d); int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice dev); }
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDevice { int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioMeterInformation { int GetPeakValue(out float p); int GetMeteringChannelCount(out int c); int GetChannelsPeakValues(int n, [Out, MarshalAs(UnmanagedType.LPArray)] float[] v); }
+
+    static IAudioMeterInformation meter; static DateTime lastInit = DateTime.MinValue;
+    static void Init()
+    {
+        lastInit = DateTime.Now;
+        try
+        {
+            var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCo();
+            IMMDevice dev; en.GetDefaultAudioEndpoint(0, 1, out dev);
+            Guid iid = typeof(IAudioMeterInformation).GUID; object o;
+            dev.Activate(ref iid, 23, IntPtr.Zero, out o);
+            meter = (IAudioMeterInformation)o;
+        }
+        catch (Exception e) { meter = null; LastError = e.Message; }
+    }
+    public static string LastError = "";
+    public static bool Ok { get { return meter != null; } }
+    // returns {left, right} peak 0..1
+    public static float[] Peaks()
+    {
+        float[] r = new float[2];
+        if (meter == null && (DateTime.Now - lastInit).TotalSeconds > 5) Init();
+        if (meter == null) return r;
+        try
+        {
+            int n; meter.GetMeteringChannelCount(out n);
+            if (n >= 2) { float[] v = new float[n]; meter.GetChannelsPeakValues(n, v); r[0] = v[0]; r[1] = v[1]; }
+            else { float p; meter.GetPeakValue(out p); r[0] = p; r[1] = p; }
+        }
+        catch { meter = null; }
+        return r;
+    }
+}
+
+public static class AzWin
+{
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    public static string ForegroundProcess()
+    {
+        try
+        {
+            uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+            using (var p = Process.GetProcessById((int)pid)) return p.ProcessName;
+        }
+        catch { return ""; }
+    }
+}
+
+public class AzScene
+{
+    public string Name = "";
+    public string Effect = "galaxy";
+    public List<double[]> Cols = new List<double[]>();
+    public double Speed = 1.0;
+    public int Bright = 100;
+    public byte[] StaticRgb;          // non-null = static per-key frame
+    public string[] Match = new string[0];
+}
+
+public static class AzDirector
+{
+    static volatile bool flashReq;
+    public static void RequestFlash() { flashReq = true; }
+    public static double[] FlashColor = { 255, 110, 0 }, FlashHot = { 255, 226, 170 };
+
+    // lighthouse (灯塔): spotlight-dims the current effect, an orange tower rises in the middle, the lamp on the
+    // F row ignites, and a light cone (+1 deg above horizontal down to -30 deg) sweeps left/right twice:
+    // bright orange main beam along the top, pale-yellow fill below it; ~5.8 s
+    public static double[] FlashYellow = { 255, 240, 160 };
+    static void Overlay(double age, byte[] o)
+    {
+        const double T = 5.8, lx = 7.5, MaxAng = 30, Sweep = 2.4;
+        if (age < 0 || age > T) return;
+        double fade = age < 5.3 ? 1 : 1 - (age - 5.3) / 0.5;
+        double dim = 1 - 0.8 * Math.Min(1, age / 0.2) * fade;
+        double sw = (age > 0.45 && age < 0.45 + 2 * Sweep) ? Math.Sin((age - 0.45) / Sweep * 2 * Math.PI) : 0;
+        int side = sw >= 0 ? 1 : -1; double reach = 9.5 * Math.Abs(sw);
+        for (int k = 0; k < AzFx.N; k++)
+        {
+            double x = AzFx.X[k], y = AzFx.Row[k];
+            double I = 0, hot = 0, yel = 0;
+            if (y >= 1)
+            {
+                double hw = 0.6 + 0.22 * (y - 1);
+                double rise = Math.Max(0, Math.Min(1, (age / 0.35) * 5 - (5 - y)));
+                if (Math.Abs(x - lx) <= hw) I = Math.Max(I, rise);
+                if (AzFx.Names[k] == "Space") I = Math.Max(I, rise * 0.55);
+            }
+            if (y == 0 && Math.Abs(x - lx) < 0.6) { double ign = Math.Max(0, Math.Min(1, (age - 0.35) / 0.1)); I = Math.Max(I, ign); hot = Math.Max(hot, ign); }
+            if (age > 0.45 && reach > 0.3)
+            {
+                double dx = (x - lx) * side, dy = y;
+                if (dx > 0.4)
+                {
+                    double ang = Math.Atan2(dy, dx) * 180 / Math.PI, along = Math.Sqrt(dx * dx + dy * dy);
+                    if (ang >= -1 && ang <= MaxAng && dx <= reach + 0.8)
+                    {
+                        double reachf = Math.Max(0, Math.Min(1, (reach + 0.8 - dx) / 1.2));
+                        if (ang <= 12)
+                        {
+                            double b = (y == 0 ? 1.0 : 0.8) * reachf;
+                            I = Math.Max(I, b); hot = Math.Max(hot, 0.55 * b * Math.Max(0, 1 - along / 12));
+                        }
+                        else
+                        {
+                            double f = (0.55 + 0.45 * Math.Pow(Math.Max(0, 1 - (ang - 12) / (MaxAng - 12)), 0.5)) * Math.Max(0, Math.Min(1, 1.15 - along / 14)) * reachf;
+                            if (f > I * 0.6) yel = Math.Max(yel, f);
+                            I = Math.Max(I, f);
+                        }
+                    }
+                }
+            }
+            if (age > 0.35 && age < 0.9) I = Math.Max(I, 0.28 * Math.Exp(-(age - 0.35) * 6));
+            I = Math.Min(1, I) * fade; hot = Math.Min(1, hot) * fade; yel = Math.Min(1, yel) * fade;
+            bool useYellow = yel > 0 && yel >= I * 0.99;
+            for (int ch = 0; ch < 3; ch++)
+            {
+                double fc = useYellow ? FlashYellow[ch] : FlashColor[ch] + (FlashHot[ch] - FlashColor[ch]) * hot;
+                double b = o[k * 3 + ch] * dim;
+                o[k * 3 + ch] = (byte)Math.Max(0, Math.Min(255, b + (fc - b) * I));
+            }
+        }
+    }
+
+    // scenes[0] is the default; others win when the foreground process name contains one of Match (case-insensitive)
+    static AzHid TryOpen()
+    {
+        try
+        {
+            var d = AzFx.Open(); d.Drain();
+            d.Xfer(AzFx.Aura(15, 0, 100, new int[3], new int[3], new int[3], 0)); // direct mode
+            return d;
+        }
+        catch { return null; }
+    }
+
+    public static double RotateSec = 90;
+    public static string Run(List<AzScene> scenes, int fps, string stopFile, string stateFile)
+    {
+        var pool = new List<int>();
+        for (int i = 0; i < scenes.Count; i++) if (scenes[i].Match.Length == 0) pool.Add(i);
+        if (pool.Count == 0) pool.Add(0);
+        AzHid d = TryOpen();
+        byte[] a = new byte[AzFx.N * 3], b = new byte[AzFx.N * 3], o = new byte[AzFx.N * 3];
+        var sw = Stopwatch.StartNew();
+        int cur = 0, prev = 0; double fadeStart = -10; double nextCheck = 0; long frames = 0; int fails = 0, reconnects = 0;
+        int frameMs = 1000 / Math.Max(1, fps); string lastFg = null;
+        double flashAt = -100; int flashes = 0;
+        string trigger = stopFile == null ? null : Path.Combine(Path.GetDirectoryName(stopFile), "flash.trigger");
+        try
+        {
+            while (true)
+            {
+                double now = sw.Elapsed.TotalSeconds;
+                if (now >= nextCheck)
+                {
+                    nextCheck = now + 0.5;
+                    string fg = AzWin.ForegroundProcess();
+                    int want = -1;
+                    for (int i = 0; i < scenes.Count && want < 0; i++)
+                        foreach (var m in scenes[i].Match)
+                            if (m.Length > 0 && fg.IndexOf(m, StringComparison.OrdinalIgnoreCase) >= 0) { want = i; break; }
+                    if (want < 0) want = pool[(int)(now / RotateSec) % pool.Count];
+                    if (fg.Length > 0 && want != cur) { prev = cur; cur = want; fadeStart = now; }
+                    if (stateFile != null && (fg != lastFg || frames % 600 == 0 || now - flashAt < 0.6))
+                    {
+                        lastFg = fg;
+                        try { File.WriteAllText(stateFile, scenes[cur].Name + "|" + fg + "|" + DateTime.Now.ToString("s") + "|" + (d != null ? "connected" : "waiting") + "|reconnects=" + reconnects + "|flashes=" + flashes); } catch { }
+                    }
+                    if (stopFile != null && File.Exists(stopFile)) break;
+                    if (trigger != null && File.Exists(trigger)) { try { File.Delete(trigger); } catch { } flashReq = true; }
+                }
+                if (flashReq) { flashReq = false; flashAt = now; flashes++; }
+                if (d == null)
+                {
+                    Thread.Sleep(2000);
+                    d = TryOpen(); if (d != null) reconnects++;
+                    continue;
+                }
+                Frame(scenes[cur], now, a);
+                double f = (now - fadeStart) / 0.8;
+                if (f < 1)
+                {
+                    Frame(scenes[prev], now, b);
+                    double e = f * f * (3 - 2 * f);
+                    for (int i = 0; i < o.Length; i++) o[i] = (byte)(b[i] + (a[i] - b[i]) * e);
+                }
+                else Buffer.BlockCopy(a, 0, o, 0, o.Length);
+                Overlay(now - flashAt, o);
+                bool ok;
+                try { ok = AzFx.SendFrame(d, o); } catch { ok = false; }
+                if (!ok)
+                {
+                    fails++;
+                    if (fails >= 5) { try { d.Dispose(); } catch { } d = null; fails = 0; }
+                    Thread.Sleep(100);
+                    continue;
+                }
+                fails = 0; frames++;
+                int wait = frameMs - (int)(sw.ElapsedMilliseconds % frameMs);
+                Thread.Sleep(Math.Max(1, wait));
+            }
+        }
+        finally { if (d != null) d.Dispose(); }
+        return string.Format("frames={0} secs={1:F1} reconnects={2} flashes={3}", frames, sw.Elapsed.TotalSeconds, reconnects, flashes);
+    }
+
+    static void Frame(AzScene s, double now, byte[] rgb)
+    {
+        if (s.StaticRgb != null) Buffer.BlockCopy(s.StaticRgb, 0, rgb, 0, rgb.Length);
+        else AzFx.Render(s.Effect, now * s.Speed, s.Cols, rgb, null);
+        if (s.Bright < 100) for (int i = 0; i < rgb.Length; i++) rgb[i] = (byte)(rgb[i] * s.Bright / 100);
+    }
+}
+
+// Watches Windows toast pop-ups via UI Automation; flashes when a toast mentions Claude.
+// Only a hit counter is kept; toast text is never stored or logged.
+public static class AzToast
+{
+    public static string Match = "Claude";
+    public static volatile int Hits;
+    public static string Status = "off";
+    static bool started;
+    public static void Start()
+    {
+        if (started) return; started = true;
+        var th = new Thread(() =>
+        {
+            try
+            {
+                Automation.AddAutomationEventHandler(WindowPattern.WindowOpenedEvent, AutomationElement.RootElement, TreeScope.Subtree, OnOpen);
+                Status = "on";
+            }
+            catch (Exception e) { Status = "error:" + e.GetType().Name; }
+        });
+        th.IsBackground = true; th.SetApartmentState(ApartmentState.MTA); th.Start();
+    }
+    static void OnOpen(object sender, AutomationEventArgs e)
+    {
+        try
+        {
+            var el = sender as AutomationElement; if (el == null) return;
+            string cls = el.Current.ClassName ?? "", name = el.Current.Name ?? "";
+            bool toast = cls.IndexOf("CoreWindow", StringComparison.OrdinalIgnoreCase) >= 0
+                      || name.IndexOf("otification", StringComparison.OrdinalIgnoreCase) >= 0
+                      || name.IndexOf("通知") >= 0;
+            if (!toast) return;
+            var sb = new StringBuilder(name);
+            foreach (AutomationElement c in el.FindAll(TreeScope.Descendants, Condition.TrueCondition))
+            {
+                try { sb.Append(' ').Append(c.Current.Name); } catch { }
+            }
+            if (sb.ToString().IndexOf(Match, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                Hits++; Status = "on hits=" + Hits;
+                AzDirector.RequestFlash();
+            }
+        }
+        catch { }
+    }
+}
+
+// Custom OLED animation upload (protocol as used by ASUS Gear Link CustomAnimation_RGB):
+//   61 01 00 00 <total packets u32>        begin
+//   61 02 <remaining index u32> <58 bytes> data, index counts down to 0; device acks every 20 packets
+//   61 03                                  show the custom animation
+public static class AzOled
+{
+    const int Chunk = 58;
+    public const int W = 184, H = 97;
+
+    // Encode any image / animated GIF into the screen format: cover-crop to 184x97, rotate 90 deg clockwise, RGB565 LE.
+    // Header: still image 01 00 E8 03; animation [frames u16][delay ms u16 each] (0 -> 62 ms, as ASUS does)
+    public static string Encode(string imagePath, string outPath, int maxFrames)
+    {
+        using (var img = System.Drawing.Image.FromFile(imagePath))
+        {
+            var dim = new System.Drawing.Imaging.FrameDimension(img.FrameDimensionsList[0]);
+            int frames = 1;
+            try { frames = img.GetFrameCount(System.Drawing.Imaging.FrameDimension.Time); } catch { frames = 1; }
+            if (frames < 1) frames = 1;
+            int[] delays = new int[frames];
+            try
+            {
+                var pi = img.GetPropertyItem(0x5100);
+                for (int i = 0; i < frames; i++) delays[i] = BitConverter.ToInt32(pi.Value, i * 4) * 10;
+            }
+            catch { for (int i = 0; i < frames; i++) delays[i] = 100; }
+            int step = 1;
+            if (maxFrames > 0 && frames > maxFrames) step = (frames + maxFrames - 1) / maxFrames;   // drop frames evenly, merge their time
+            var outFrames = new List<byte[]>(); var outDelays = new List<int>();
+            for (int i = 0; i < frames; i += step)
+            {
+                if (frames > 1) img.SelectActiveFrame(System.Drawing.Imaging.FrameDimension.Time, i);
+                int d = 0; for (int j = i; j < Math.Min(frames, i + step); j++) d += delays[j] <= 0 ? 100 : delays[j];
+                outDelays.Add(Math.Min(65535, d));
+                using (var bmp = new System.Drawing.Bitmap(W, H, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                {
+                    using (var g = System.Drawing.Graphics.FromImage(bmp))
+                    {
+                        g.Clear(System.Drawing.Color.Black);
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                        double sc = Math.Max((double)W / img.Width, (double)H / img.Height);
+                        int dw = (int)Math.Ceiling(img.Width * sc), dh = (int)Math.Ceiling(img.Height * sc);
+                        g.DrawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+                    }
+                    bmp.RotateFlip(System.Drawing.RotateFlipType.Rotate90FlipNone);
+                    var rect = new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height);
+                    var bd = bmp.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                    byte[] raw = new byte[bd.Stride * bmp.Height];
+                    Marshal.Copy(bd.Scan0, raw, 0, raw.Length);
+                    bmp.UnlockBits(bd);
+                    byte[] px = new byte[bmp.Width * bmp.Height * 2];
+                    int o = 0;
+                    for (int y = 0; y < bmp.Height; y++)
+                        for (int x = 0; x < bmp.Width; x++)
+                        {
+                            int p = y * bd.Stride + x * 3;            // BGR
+                            int b = raw[p], gg = raw[p + 1], r = raw[p + 2];
+                            int v = ((r >> 3) << 11) | ((gg >> 2) << 5) | (b >> 3);
+                            px[o++] = (byte)v; px[o++] = (byte)(v >> 8);
+                        }
+                    outFrames.Add(px);
+                }
+            }
+            using (var fs = new FileStream(outPath, FileMode.Create))
+            {
+                if (outFrames.Count == 1) fs.Write(new byte[] { 1, 0, 0xE8, 3 }, 0, 4);
+                else
+                {
+                    fs.WriteByte((byte)outFrames.Count); fs.WriteByte((byte)(outFrames.Count >> 8));
+                    foreach (int d in outDelays) { int dd = d == 0 ? 62 : d; fs.WriteByte((byte)dd); fs.WriteByte((byte)(dd >> 8)); }
+                }
+                foreach (var f in outFrames) fs.Write(f, 0, f.Length);
+            }
+            return string.Format("{0} frame(s) from {1}, {2:N0} bytes", outFrames.Count, frames, new FileInfo(outPath).Length);
+        }
+    }
+    static byte[] WaitAck(AzHid d, int timeoutMs)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            byte[] r = d.ReadOne(Math.Max(1, timeoutMs - (int)sw.ElapsedMilliseconds));
+            if (r == null) return null;
+            if (r.Length > 8 && r[1] == 0x61) return r;
+        }
+        return null;
+    }
+    public static string Upload(string path, bool show)
+    {
+        byte[] data = File.ReadAllBytes(path);
+        int n = (data.Length + Chunk - 1) / Chunk;
+        var log = new StringBuilder();
+        using (var d = AzFx.Open())
+        {
+            d.TimeoutMs = 1500; d.Drain();
+            byte[] begin = { 0, 0x61, 0x01, 0, 0, (byte)n, (byte)(n >> 8), (byte)(n >> 16), (byte)(n >> 24) };
+            d.WriteRaw(begin);
+            byte[] r = WaitAck(d, 1500);
+            log.AppendLine("begin n=" + n + " ack=" + AzHid.ToHex(r, 12));
+            if (r == null) return log.Append("FAILED: no ack for begin").ToString();
+            var sw = Stopwatch.StartNew();
+            int resends = 0;
+            for (int i = 0; i < n; i++)
+            {
+                if (i > 0 && i % 20 == 0)
+                {
+                    r = WaitAck(d, 2000);
+                    if (r == null) return log.Append("FAILED: no ack at packet " + i).ToString();
+                    if (r[7] == 0xFF && r[8] == 0xAA)
+                    {
+                        int idx = r[3] | (r[4] << 8) | (r[5] << 16) | (r[6] << 24);  // device wants this remaining-index next
+                        int resume = n - 1 - idx;
+                        log.AppendLine("device asked resend from remaining=" + idx + " (packet " + resume + ")");
+                        if (++resends > 20) return log.Append("FAILED: too many resends").ToString();
+                        i = resume;
+                    }
+                    else if (r[7] != 0 || r[8] != 0) return log.Append("FAILED: bad ack " + AzHid.ToHex(r, 12)).ToString();
+                }
+                int rem = n - 1 - i;
+                byte[] p = new byte[7 + Chunk];
+                p[1] = 0x61; p[2] = 0x02; p[3] = (byte)rem; p[4] = (byte)(rem >> 8); p[5] = (byte)(rem >> 16); p[6] = (byte)(rem >> 24);
+                Array.Copy(data, i * Chunk, p, 7, Math.Min(Chunk, data.Length - i * Chunk));
+                d.WriteRaw(p);
+            }
+            r = WaitAck(d, 3000);
+            log.AppendLine(string.Format("sent {0} packets in {1:F1}s, final ack={2}", n, sw.Elapsed.TotalSeconds, AzHid.ToHex(r, 12)));
+            if (show)
+            {
+                d.WriteRaw(new byte[] { 0, 0x61, 0x03, 0, 0 });
+                log.AppendLine("show ack=" + AzHid.ToHex(WaitAck(d, 1500), 12));
+            }
+        }
+        return log.ToString();
+    }
+}
+
+// Typing intensity for reactive effects. A background thread polls key states every 8 ms and counts key presses
+// (rising edges) system-wide. Only press timestamps are kept, never which key was pressed. Mouse buttons are ignored.
+public static class AzKeyRate
+{
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    public static double ForceLevel = -1;          // test hook: >= 0 overrides the measured level
+    static Thread th;
+    static readonly object gate = new object();
+    static readonly Queue<long> presses = new Queue<long>();
+    static readonly Stopwatch sw = Stopwatch.StartNew();
+    static long heldSince = -1;                    // press time of the oldest key still held down (modifiers excluded), -1 if none
+    public const int HoldMs = 400;                 // a key held this long (auto-repeat territory) counts as full speed
+    static void Start()
+    {
+        if (th != null) return;
+        th = new Thread(Loop); th.IsBackground = true; th.Name = "AzKeyRate"; th.Start();
+    }
+    static void Loop()
+    {
+        bool[] prev = new bool[256];
+        long[] since = new long[256];
+        while (true)
+        {
+            long now = sw.ElapsedMilliseconds, oldest = -1;
+            for (int vk = 8; vk < 255; vk++)
+            {
+                if (vk == 0x10 || vk == 0x11 || vk == 0x12) continue;          // generic Shift/Ctrl/Alt duplicate the L/R codes
+                bool down;
+                try { down = (GetAsyncKeyState(vk) & 0x8000) != 0; } catch { return; }
+                if (down && !prev[vk]) { since[vk] = now; lock (gate) { presses.Enqueue(now); } }
+                prev[vk] = down;
+                bool modifier = (vk >= 0xA0 && vk <= 0xA5) || vk == 0x5B || vk == 0x5C || vk == 0x14;   // Shift/Ctrl/Alt/Win/Caps
+                if (down && !modifier && (oldest < 0 || since[vk] < oldest)) oldest = since[vk];
+            }
+            Interlocked.Exchange(ref heldSince, oldest);
+            Thread.Sleep(8);
+        }
+    }
+    // presses per second over the last 1.5 s
+    public static double Rate()
+    {
+        Start();
+        long now = sw.ElapsedMilliseconds;
+        lock (gate)
+        {
+            while (presses.Count > 0 && presses.Peek() < now - 1500) presses.Dequeue();
+            return presses.Count / 1.5;
+        }
+    }
+    // 0 = no input in the last 1.5 s, 1 = typing, 2 = heavy typing (>= ~4.7 presses/s, roughly 55+ wpm) or a key held >= 0.4 s
+    public static double Level()
+    {
+        if (ForceLevel >= 0) return ForceLevel;
+        double r = Rate();
+        long h = Interlocked.Read(ref heldSince);
+        if (h >= 0 && sw.ElapsedMilliseconds - h >= HoldMs) return 2;        // holding Delete/Backspace/arrows = full speed
+        if (r <= 0) return 0;
+        return r >= 4.7 ? 2 : 1;
+    }
+}

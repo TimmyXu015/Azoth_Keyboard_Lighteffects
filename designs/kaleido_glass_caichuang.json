@@ -1,0 +1,17 @@
+{
+ "name": "万花筒·彩窗",
+ "family": "万花筒",
+ "skin": "彩窗",
+ "type": "animated",
+ "effect": "kaleido-glass",
+ "colors": [
+  "#000000",
+  "#ff0000",
+  "#ffb400",
+  "#0050ff",
+  "#00d0a0",
+  "#8000ff"
+ ],
+ "speed": 1,
+ "fps": 30
+}
