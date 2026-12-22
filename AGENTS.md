@@ -33,6 +33,27 @@ Read README.md first. This file is the working contract for changes.
 3. Owner's taste, learned the hard way: motion below ~2.5 keys/s reads as frozen, above ~20 keys/s as flicker; no pauses;
    pure red is `#ff0000` (no pinkish/whitish reds); warm yellow `#ffb400` (pure yellow looks lime on these LEDs); full brightness.
 
+## Owner's preferences (stated by the owner; follow them by default)
+- **Maximum light, always.** The owner loves light pollution and does not want to toggle anything: the daylight boost stays on
+  everywhere, and whatever is meant to be the brightest part goes to full level. Don't tone effects down "for comfort" and
+  don't add brightness switches.
+- **The space bar is weak.** Its only light point is at the switch, the rest of the bar does not glow.
+- **Keep landmarks (the Splatoon map rule).** Some landmarks and cover can never be inked, so players don't lose their sense of
+  direction once everything is painted. Apply the same idea to any effect that floods the board: a few fixed keys or lines
+  keep their colour, and they should act as part of the effect (walls that block ink, keys a blade cannot cut), not as a
+  sticker on top.
+- Leave the look of the 日蚀潮汐 (eclipse-tide) family as GPT designed it: `"boost": false`.
+
+## Physical facts to design for
+- Black PBT caps in a gold case: light only leaves through the legends and the gaps. Use big solid colour areas, separate them
+  by hue rather than by brightness; thin bright lines and dim grounds disappear.
+- The space bar has a single LED under its switch: a weak dot, not a bar. Never let it carry the picture.
+- The F row has gaps. `AzFx.X` ignores them; new effects should use `TX` (call `TxSetup` once).
+- Every animated effect goes through `AzFx.Boost` (always on) unless the design says `"boost": false`.
+- Landmarks: keep a few keys (`TxLM`: F, J, Esc, Enter, Up) in a steady colour when an effect floods the board.
+- Key hits: `AzFx.HitKey` / `HitSeq` (key index only, in memory). Never log or store them. Call `AzKeyRate.Level()` once per
+  frame to keep the watcher running; it stays off in the tray's icon renderer.
+
 ## OLED animations
 - 184×97, RGB565, ~16 KB/s upload (≈2.2 s per frame). Keep GIFs ≤ ~200 frames.
 - Don't commit ASUS's official GIFs or derived variants of them; the repo stays free of ASUS assets.
