@@ -18,6 +18,10 @@ function Test-Upload {
 $uploading = Test-Upload
 if ($Busy) { if ($uploading) { "BUSY" } else { "FREE" }; return }
 if ($uploading) { "BUSY: a file is being sent to the screen. Nothing was changed; try again when 'azfx.ps1 -Busy' says FREE."; exit 3 }
+if ($Design) {   # a missing design must not cost the lighting that is running now
+    $dp = if ([IO.Path]::IsPathRooted($Design)) { $Design } else { Join-Path $here $Design }
+    if (-not (Test-Path -LiteralPath $dp)) { "design not found: $dp (nothing was changed)"; exit 2 }
+}
 $dll = Join-Path $here "AzLight.dll"
 $srcs = @((Join-Path $here "AzHid.cs"), (Join-Path $here "AzFx.cs"))
 $stale = -not (Test-Path $dll)
@@ -199,6 +203,7 @@ if ($Worker) {
     return
 }
 
+Set-Content -Path (Join-Path $here "last-design.txt") -Value (Resolve-Path -LiteralPath $path).ProviderPath -Encoding UTF8   # what an upload brings back, whoever applied it
 Stop-Anim
 Remove-Item -ErrorAction SilentlyContinue (Join-Path $here "flash.trigger")   # drop stale lighthouse requests
 if ($j.type -ne "silent") { try { Oled-WakeIfSilent } catch { Log "oled wake failed: $($_.Exception.Message)" | Out-Null } }
