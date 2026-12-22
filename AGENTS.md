@@ -1,6 +1,7 @@
 # Notes for AI coding agents (Codex / GPT / Claude)
 
-Read README.md first. This file is the working contract for changes.
+Read README.md first. The safety, upload and shared-folder rules below are binding. The design parts are only directions.
+Keep this file that way: facts, safety and broad preferences. Don't write the details of one effect into it as a rule.
 
 ## What runs where
 - Everything runs on the owner's Windows PC under **Windows PowerShell 5.1**. C# is compiled at runtime with `Add-Type`
@@ -50,36 +51,33 @@ Claude, GPT/Codex and others all work for the same owner, sometimes at the same 
    or use fixed-step state (see `balls` / `dragons`). `cols[0]` is the background by convention.
 2. Add one or more `designs\*.json` with `family` / `skin` so the tray groups them. The tray renders the menu icon from
    the engine automatically.
-3. Owner's taste, learned the hard way: motion below ~2.5 keys/s reads as frozen, above ~20 keys/s as flicker; no pauses;
-   pure red is `#ff0000` (no pinkish/whitish reds); warm yellow `#ffb400` (pure yellow looks lime on these LEDs); full brightness.
 
-## Owner's preferences (stated by the owner; follow them by default)
-- **Maximum light, always.** The owner loves light pollution and does not want to toggle anything: the daylight boost stays on
-  everywhere, and whatever is meant to be the brightest part goes to full level. Don't tone effects down "for comfort" and
-  don't add brightness switches.
-- **The space bar is weak.** Its only light point is at the switch, the rest of the bar does not glow.
-- **Keep landmarks (the Splatoon map rule).** Some landmarks and cover can never be inked, so players don't lose their sense of
-  direction once everything is painted. Apply the same idea to any effect that floods the board: a few fixed keys or lines
-  keep their colour, and they should act as part of the effect (walls that block ink, keys a blade cannot cut), not as a
-  sticker on top. The set is F, J, Esc, Enter and the whole function edge on the right: Ins, Del, PgUp, PgDn and the four
-  arrows. Their colour does not have to be neutral or independent of the rest every time: case gold and white are the
-  classic choices, another colour now and then is welcome for variety.
-- **Colour may give way to the point.** When an effect is about one strong motion or idea, cut the palette down, to one colour and
-  black if that is what makes it hit. Example: 一闪 (slash) is one full colour, a black cut and a one-key white edge; its first
-  version had four colours and the cut got lost. An effect like that needs no landmark keys. If you find that this rule really
-  gets in the way of your design, ignore it for the time being.
-- Leave the look of the 日蚀潮汐 (eclipse-tide) family as GPT designed it: `"boost": false`.
+## What the owner likes (directions, not specifications)
+These say what to aim for. How to get there is yours: keys, colours, timing, shapes and structure are design decisions, and
+nothing in the existing effects is a template you have to follow. If one of these really gets in the way of your idea, set it
+aside for that effect and say so.
+- **As bright as it gets.** The owner loves light pollution. Whatever should be the brightest part goes to full.
+- **Keep some sense of place.** From Splatoon's maps: some landmarks can never be inked, so players don't get lost once
+  everything is painted. An effect that floods the whole board gains from something that stays put. What that is, where it
+  sits, which colour it has, and whether your effect needs it at all, is up to you.
+- **Colour may give way to the point.** When one motion or idea has to hit hard, a smaller palette is fine.
+- **Surprise is welcome.** Variety between effects is worth more than consistency.
 
-## Physical facts to design for
-- Black PBT caps in a gold case: light only leaves through the legends and the gaps. Use big solid colour areas, separate them
-  by hue rather than by brightness; thin bright lines and dim grounds disappear.
-- The space bar has a single LED under its switch: a weak dot, not a bar. Never let it carry the picture.
-- The F row has gaps. `AzFx.X` ignores them; new effects should use `TX` (call `TxSetup` once).
-- Every animated effect goes through `AzFx.Boost` (always on) unless the design says `"boost": false`.
-- Landmarks: use `TxLM` / `TxMark(k)` (12 keys, see the preferences above; call `TxSetup` first) and keep them steady when an
-  effect floods the board. The list is shared by several effects, so check all of them if you change it.
-- Key hits: `AzFx.HitKey` / `HitSeq` (key index only, in memory). Never log or store them. Call `AzKeyRate.Level()` once per
-  frame to keep the watcher running; it stays off in the tray's icon renderer.
+## Physical facts
+- Black PBT caps in a gold case: light only leaves through the legends and the gaps between keys, so it looks weaker than on
+  a screen, above all in daylight.
+- The space bar has a single LED under its switch: it shows as a weak dot, not as a lit bar.
+- The LEDs shift some colours: pure yellow looks lime, slightly pinkish reds look washed out. Very slow motion reads as
+  frozen, very fast motion as flicker.
+- The F row has gaps that `AzFx.X` ignores. `TX` holds the real key centres (call `TxSetup` once).
+
+## Engine helpers (use them if they help)
+- `AzFx.Boost` runs on every animated effect after `Render` and lifts mid tones to full; `"boost": false` in a design turns it off
+  for that design.
+- `AzFx.HitKey` / `HitSeq` tell which key was pressed (key index only, in memory). Never log or store key presses. Call
+  `AzKeyRate.Level()` once per frame to keep the watcher running; it stays off in the tray's icon renderer.
+- `TxLM` / `TxMark(k)` are the fixed keys that some existing effects share. They are not a standard: pick your own keys in your
+  own block, or none, and leave the shared list as it is.
 
 ## OLED animations
 - 184×97, RGB565, ~16 KB/s upload (≈2.2 s per frame). Keep GIFs ≤ ~200 frames.
