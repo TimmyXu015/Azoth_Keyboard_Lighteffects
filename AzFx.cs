@@ -836,6 +836,171 @@ public static class AzFx
 
     // ===================== case blocks for the switch (effect) in Render =====================
     // effect = galaxy | flow | breathe | rain | pulse | fire ; colors = palette ; speed multiplier
+    // Fixed umbra at the left golden section of the 16-unit layout.
+    static void EclipseTide(int k, double x, double y, double t, List<double[]> p, double[] c)
+    {
+        double a = Math.PI * .25 * t;
+        double dx = x - 16 * 0.38196601125;
+        double dy = y - 2.5;
+        double r = Math.Sqrt(dx*dx + dy*dy);
+        double theta = Math.Atan2(dy, dx);
+        double spin = theta - 8*a;
+        double rim = r - 2.15 - .32*Math.Sin(3*theta - 10*a) - .25*Math.Cos(6*a);
+        double heat = .5 + .5*Math.Cos(spin + .55*rim);
+        double wave = x*.83 + 6*a + 1.6*Math.Sin(.84*y + 3*a) + .36*r;
+        double crest = .5 + .5*Math.Cos(wave);
+        Mix(p[0], p[1], .08 + .86*crest*crest, c);
+        double foam = crest*crest*crest*crest * (.62 + .38*Math.Sin(y*1.5 - 7*a + x));
+        Mix(c, p[2], foam, c);
+        // An outward pulse breaks into gold flecks across the blue wake.
+        double q = 13*(Frac((r-2)/13 - t/2 + .25) - .5);
+        double spray = .5 + .5*Math.Sin(11*a + Hash(k,42)*6.28);
+        Mix(c, p[4], Math.Exp(-1.25*q*q)*(.23+.77*spray*spray)*Clamp01((15-r)/5), c);
+        for (int i=0; i<3; i++) c[i] *= Clamp01(.55 + rim);
+        Mix(c, p[3], Math.Exp(-.88*rim*rim)*(.7+.3*heat), c);
+        Mix(c, p[4], Math.Exp(-2.25*rim*rim)*(.26+.74*heat), c);
+        Mix(c, p[5], Math.Exp(-2*rim*rim)*Math.Pow(heat, 9), c);
+    }
+
+
+    // Fixed facades above two opposing lanes. All clocks repeat after 8 s.
+    static void PlazaKey(int k, double x, double y, double t, List<double[]> p, double[] c)
+    {
+        double u = t/8;
+        double a = 2*Math.PI*u;
+        double d = Math.Abs(x-8);
+        if (y < 4 && d < 1.12)
+        {
+            // Vertical sign at the vanishing point, bulbs chasing down its edge.
+            double bulb = .5+.5*Math.Cos(2.05*y-9*a+(x<8 ? 0 : 1.2));
+            Mix(p[6], p[4], .19+.81*bulb, c);
+            Mix(c, p[5], Math.Pow(bulb, 5), c);
+        }
+        else if (y < 3)
+        {
+            int panel = x<3.6 ? 0 : x<8 ? 1 : x<12.6 ? 2 : 3;
+            double local = x<8 ? x : 16-x;
+            double pos = panel==0 || panel==3 ? local : local-3.6;
+            double clock = 4*u+panel*.71;
+            double wipe = panel%2==0 ? y : pos;
+            double z = clock - .095*wipe;
+            int ad = ((int)Math.Floor(z)+panel+4)%4;
+            int hue = ad==0 ? 1 : ad==1 ? 3 : ad==2 ? 2 : 1;
+            double band = .5+.5*Math.Cos(1.35*pos + (ad==3 ? -1.6 : .86)*y + (panel%2==0 ? 6 : -7)*a);
+            double level = .32+.68*band;
+            if (panel==0 || panel==3) level *= .32+.68*Hash(k,31);
+            Mix(p[0],p[hue],level,c);
+            double edge = Frac(z);
+            Mix(c,p[5],.85*Math.Exp(-260*edge*edge),c);
+        }
+        else if (y==3)
+        {
+            double crowd = .5+.5*Math.Sin(5*a+6.28*Hash(k,7));
+            Mix(p[0],p[x<8 ? 3 : 2],.09+.44*crowd*crowd,c);
+            double flash = Frac(3*u+Hash(k,54));
+            Mix(c,p[5],Math.Exp(-380*flash*flash),c);
+        }
+        else
+        {
+            // Wet street, amber taxis going right and red tail lights going left.
+            double lane = y==4 ? x : 16-x;
+            double gap = y==4 ? 10 : 8;
+            double q = gap*(Frac((lane-2)/gap-(y==4 ? 7 : 9)*u+.5)-.5);
+            double wet = .5+.5*Math.Cos(.96*x+4*a+y);
+            Mix(p[0],p[x<8 ? 1 : 2],.06+.29*wet,c);
+            double tail = q<0 ? Math.Exp(q*.57) : Math.Exp(-3*q*q);
+            Mix(c,p[y==4 ? 4 : 6],Math.Min(1,1.6*tail),c);
+            if (y==4) Mix(c,p[5],Math.Exp(-3*(q-.5)*(q-.5)),c);
+        }
+    }
+
+    // Integrate speed so changes in typing rate never teleport the traffic.
+    static readonly int[] SkyRoof = { 2,1,2,3,1,2,1,0,0,1,2,3,2,1,2,3 };
+    static double skyLast = -1, skyDrive, skyMiles;
+    static void SkyUpdate(double t)
+    {
+        double target = AzKeyRate.Level()*.5;
+        double dt = t-skyLast;
+        if (skyLast<0 || dt<0 || dt>1)
+        {
+            skyDrive=target;
+            skyMiles=t*(5+10*target);
+        }
+        else
+        {
+            skyDrive += (target-skyDrive)*(1-Math.Exp(-dt/(target>skyDrive ? .22 : 1.1)));
+            skyMiles += dt*(5+10*skyDrive);
+        }
+        skyLast=t;
+    }
+    static void SkyKey(double x, double y, List<double[]> p, double[] c)
+    {
+        double light;
+        if (y>=4)
+        {
+            double lane = y==4 ? x : 16-x;
+            double gap = y==4 ? 10 : 8;
+            double q = gap*(Frac((lane-skyMiles)/gap+.5)-.5);
+            double car = Math.Exp(q<0 ? q*.83 : -3*q*q);
+            light = .035 + (y==4 ? 1.1 : .58)*car;
+        }
+        else
+        {
+            int col = (int)x;
+            int roof = SkyRoof[col];
+            if (y<roof) light=0;
+            else
+            {
+                // A light climbs each facade as the traffic passes its base.
+                double floor = 3-y;
+                double q = 10*(Frac((skyMiles-x-floor*.91)/10+.5)-.5);
+                double sweep = Math.Exp(-q*q*.53);
+                double rise = Clamp01(4.6*skyDrive-floor+.12);
+                double crown = y==roof ? .22 : .045;
+                light = crown + .32*rise + sweep*(.19+.81*rise);
+                if (roof==0) light += .13+.25*rise;
+            }
+        }
+        Mix(p[0],p[1],Clamp01(light),c);
+    }
+
+    // A mirrored pair of wings. The tips lag the roots on each stroke.
+    static double jadeLast = -1, jadeOpen, jadePhase;
+    static void JadeUpdate(double t)
+    {
+        double target = .5*AzKeyRate.Level();
+        double dt = t-jadeLast;
+        if (jadeLast<0 || dt<0 || dt>1)
+        {
+            jadeOpen=target;
+            jadePhase=t*(.58+.84*target);
+        }
+        else
+        {
+            jadeOpen += (target-jadeOpen)*(1-Math.Exp(-dt/(target>jadeOpen ? .17 : 1.05)));
+            jadePhase += dt*(.58+.84*jadeOpen);
+        }
+        jadeLast=t;
+    }
+    static void JadeKey(double x, double y, List<double[]> p, double[] c)
+    {
+        double d = Math.Abs(x-7.5);
+        double span = 4.65+2.9*jadeOpen;
+        double u = d/span;
+        double a = 2*Math.PI*(jadePhase-.23*u);
+        double stroke = Math.Sin(a);
+        double tip = Clamp01((span+.55-d)*1.3);
+        double ridge = 3.3-2.45*Math.Sin(1.62*u)+u*(1.15+.36*jadeOpen)*(1+stroke);
+        double v = y-ridge;
+        double edge = Math.Exp(-2.35*v*v);
+        double shine = .5+.5*Math.Cos(2*Math.PI*(2*jadePhase-1.15*u));
+        double plume = .5+.5*Math.Cos(2.85*d+1.25*v-.68*stroke);
+        double feathers = Math.Exp(-.94*(v-1.25)*(v-1.25))*(.15+.64*plume);
+        double light = tip*(edge*(.58+.58*shine)+feathers*(.55+.45*jadeOpen));
+        double root = Math.Exp(-1.6*d*d-.73*(y-3.25)*(y-3.25));
+        Mix(p[0],p[1],Clamp01(light+root),c);
+    }
+
     public static void Render(string effect, double t, List<double[]> cols, byte[] outRgb, double[] state)
     {
         double[] c = new double[3]; double[] tmp = new double[3];
@@ -845,6 +1010,24 @@ public static class AzFx
             double x = X[k], y = Row[k];
             switch (effect)
             {
+                case "eclipse-tide":
+                    if (cols.Count >= 6) EclipseTide(k, x, y, t, cols, c);
+                    else Mix(c0, c1, 0, c);
+                    break;
+                case "neon-plaza":
+                    if (cols.Count >= 7) PlazaKey(k, x, y, t, cols, c);
+                    else Mix(c0, c1, 0, c);
+                    break;
+                case "gold-skyline":
+                    if (k == 0) SkyUpdate(t);
+                    if (cols.Count >= 2) SkyKey(x, y, cols, c);
+                    else Mix(c0, c1, 0, c);
+                    break;
+                case "jade-wings":
+                    if (k == 0) JadeUpdate(t);
+                    if (cols.Count >= 2) JadeKey(x, y, cols, c);
+                    else Mix(c0, c1, 0, c);
+                    break;
                 case "galaxy":
                 {   // background c0, slow shimmer band of c1, twinkling stars of c2
                     double band = 0.5 + 0.5 * Math.Sin(x * 0.45 - y * 0.6 - t * 0.9);
