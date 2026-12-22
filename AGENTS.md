@@ -61,7 +61,9 @@ Claude, GPT/Codex and others all work for the same owner, sometimes at the same 
 - **Keep landmarks (the Splatoon map rule).** Some landmarks and cover can never be inked, so players don't lose their sense of
   direction once everything is painted. Apply the same idea to any effect that floods the board: a few fixed keys or lines
   keep their colour, and they should act as part of the effect (walls that block ink, keys a blade cannot cut), not as a
-  sticker on top.
+  sticker on top. The set is F, J, Esc, Enter and the whole function edge on the right: Ins, Del, PgUp, PgDn and the four
+  arrows. Their colour does not have to be neutral or independent of the rest every time: case gold and white are the
+  classic choices, another colour now and then is welcome for variety.
 - **Colour may give way to the point.** When an effect is about one strong motion or idea, cut the palette down, to one colour and
   black if that is what makes it hit. Example: 一闪 (slash) is one full colour, a black cut and a one-key white edge; its first
   version had four colours and the cut got lost. An effect like that needs no landmark keys. If you find that this rule really
@@ -74,7 +76,8 @@ Claude, GPT/Codex and others all work for the same owner, sometimes at the same 
 - The space bar has a single LED under its switch: a weak dot, not a bar. Never let it carry the picture.
 - The F row has gaps. `AzFx.X` ignores them; new effects should use `TX` (call `TxSetup` once).
 - Every animated effect goes through `AzFx.Boost` (always on) unless the design says `"boost": false`.
-- Landmarks: keep a few keys (`TxLM`: F, J, Esc, Enter, Up) in a steady colour when an effect floods the board.
+- Landmarks: use `TxLM` / `TxMark(k)` (12 keys, see the preferences above; call `TxSetup` first) and keep them steady when an
+  effect floods the board. The list is shared by several effects, so check all of them if you change it.
 - Key hits: `AzFx.HitKey` / `HitSeq` (key index only, in memory). Never log or store them. Call `AzKeyRate.Level()` once per
   frame to keep the watcher running; it stays off in the tray's icon renderer.
 

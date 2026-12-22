@@ -1014,14 +1014,16 @@ public static class AzFx
     const int SPACE = 74;
     static double TxHY(int k) { return k == SPACE ? 4.1 : Row[k]; }
     // Landmarks (地标键): keys an effect may never recolour, so the hands keep their bearings (the un-inkable walls of a
-    // paint map). F and J are the bump keys; Esc, Enter and Up mark the corners.
-    const int LMN = 5;
-    static readonly double[] TxLM = { 47, 50, 0, 55, 69 };
-    static double TxMark(int k) { for (int i = 0; i < LMN; i++) if (TxLM[i] == k) return 1; return 0; }
+    // paint map). F and J are the bump keys, Esc and Enter the corners, then the whole function edge on the right:
+    // Up, Ins, Del, PgUp, PgDn, Left, Down, Right.
+    const int LMN = 12;
+    static readonly double[] TxLM = { 47, 50, 0, 55, 69, 27, 42, 56, 70, 78, 79, 80 };
+    static double[] txM = new double[N];                         // 1 = landmark; filled by TxSetup
+    static double TxMark(int k) { return txM[k]; }
     // real key centres: the F row has gaps (Esc | F1-4 | F5-8 | F9-12), which the engine's X table does not have
     static readonly double[] TxF = { 0.5, 2, 3, 4, 5, 6.25, 7.25, 8.25, 9.25, 10.5, 11.5, 12.5, 13.5 };
     static double[] TX = new double[N]; static bool txInit = false;
-    static void TxSetup() { txInit = true; for (int k = 0; k < N; k++) TX[k] = k < 13 ? TxF[k] : X[k]; }
+    static void TxSetup() { txInit = true; for (int k = 0; k < N; k++) { TX[k] = k < 13 ? TxF[k] : X[k]; for (int i = 0; i < LMN; i++) if (TxLM[i] == k) txM[k] = 1; } }
     static int TxI(double v) { return (int)Math.Floor(v); }
     static double txSeed = 20261222;
     static double TxRnd() { txSeed = (txSeed * 16807) % 2147483647; return txSeed / 2147483647; }
@@ -1063,7 +1065,7 @@ public static class AzFx
         {
             double dx = TX[k] - x, dy = Row[k] - y;
             double d = dx * dx + dy * dy;
-            if (d < 2.6 && ikOwn[k] != who) s += 1;
+            if (d < 2.6 && txM[k] < 1 && ikOwn[k] != who) s += 1;      // walls are no prey
         }
         return s;
     }
