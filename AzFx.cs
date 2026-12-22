@@ -1418,30 +1418,32 @@ public static class AzFx
     //  Helper prefixes: AgC* (clockwork), AgT* (tetris).
     // ==================================================================================================
 
-    // ---------------------------------------------------------------- clockwork (精密齿轮):
+    // ---------------------------------------------------------------- clockwork (精密齿轮 — 破框微距机芯):
     // cols = dialPlate, mainGold, gearCyan, gearAccent, rubyJewel
-    // Three asymmetric, different-sized circular gears arranged in a dynamic diagonal train (bottom-left giant
-    // golden barrel -> upper-center cyan escapement wheel -> lower-right fast orange/pink balance gear).
-    // Adjacent gears mesh tooth-to-tooth with opposite directions and escalating speeds (1.0x / -1.45x / +1.85x),
-    // snapping forward in crisp mechanical stop-motion "tick-tock" steps. Typing sends a torque pulse down the
-    // gear train and winds the mainspring toward a 2.4 s Flyback Overdrive reverse spin!
+    // Macro watch-window framing: 3 giant gears have their hubs OUTSIDE the keyboard so only monumental curved
+    // tooth arcs sweep through the 16x6 frame, meshing with 1 full high-speed ruby-pivoted escapement gear inside!
+    // Every gear shares matched rim pitch speed (omega * r = const) and snaps in crisp mechanical tick-tock steps.
     static double agcT = -1, agcPhase = 0, agcTension = 0.28, agcOver = 0, agcTorqueT = -9;
     static int agcSeq = 0, agcTorqueG = 0;
     static double[] agcSpark = new double[N];
-    // 3 asymmetric meshing circular gears: big low-left -> mid high-center -> compact low-right
-    static readonly double[] AgCGX = { 3.1,   8.3,  12.9 };
-    static readonly double[] AgCGY = { 3.15,  1.45,  3.55 };
-    static readonly double[] AgCGR = { 3.15,  2.45,  2.35 };
-    static readonly double[] AgCGT = { 8.0,   6.0,   6.0 };
-    static readonly double[] AgCGS = { 1.0,  -1.45,  1.85 };
-    static readonly int[]    AgCGC = { 1,     2,     3 };
+    // 4 macro-framed gears:
+    //   G0: Giant bottom-left off-screen golden barrel (hub outside bottom-left)
+    //   G1: Giant top-center off-screen cyan drive wheel (hub above F-row)
+    //   G2: Crisp in-frame lower-right fast accent wheel (full ruby jewel hub visible!)
+    //   G3: Giant far-right off-screen golden wheel (hub past the right edge)
+    static readonly double[] AgCGX = {  1.6,   7.4,  11.3,  18.2 };
+    static readonly double[] AgCGY = {  6.6,  -2.2,   3.8,   1.2 };
+    static readonly double[] AgCGR = {  5.85,  4.95,  2.55,  5.05 };
+    static readonly double[] AgCGT = { 14.0,  12.0,   6.0,  12.0 };
+    static readonly double[] AgCGS = {  0.75, -0.89,  1.72, -0.87 };
+    static readonly int[]    AgCGC = {  1,     2,     3,     1 };
     static void AgCUpdate(double t)
     {
         AzKeyRate.Level();
         if (!txInit) TxSetup();
         if (agcT < 0 || t < agcT - 1 || t > agcT + 1)
         {
-            agcT = t; agcSeq = HitSeq; agcPhase = 2.2; agcTension = 0.38; agcOver = 0; agcTorqueT = t - 9;
+            agcT = t; agcSeq = HitSeq; agcPhase = 2.2; agcTension = 0.36; agcOver = 0; agcTorqueT = t - 9;
             for (int k = 0; k < N; k++) agcSpark[k] = t - 99;
         }
         double dt = Math.Max(0, Math.Min(0.2, t - agcT));
@@ -1451,11 +1453,11 @@ public static class AzFx
         {
             int k = HitKey[agcSeq % 64]; agcSeq = agcSeq + 1;
             agcSpark[k] = t;
-            // start a mechanical torque pulse from the gear nearest the pressed key
             double kx = TX[k], ky = TxHY(k), bd = 1e9;
-            for (int g = 0; g < 3; g++)
+            for (int g = 0; g < 4; g++)
             {
-                double dx = kx - AgCGX[g], dy = ky - AgCGY[g], d = dx * dx + dy * dy;
+                double dx = kx - AgCGX[g], dy = ky - AgCGY[g];
+                double d = Math.Abs(Math.Sqrt(dx * dx + dy * dy) - AgCGR[g] * 0.78);
                 if (d < bd) { bd = d; agcTorqueG = g; }
             }
             agcTorqueT = t;
@@ -1494,26 +1496,19 @@ public static class AzFx
         bool over = agcOver > 0;
         double baseA = over ? (agcPhase * 0.55) : AgCTickAngle(agcPhase);
 
-        // Top-right corner (F10..F12 / Ins): ticking balance escapement pulse indicator
-        if (x >= 11.2 && y <= 1.1 && x <= 14.8)
-        {
-            double fill = Clamp01((agcTension - (x - 11.2) / 3.8 + 0.15) * 4.0);
-            if (fill > 0.05) Mix(c, over ? p[3] : p[1], fill * 0.85, c);
-        }
-
-        // Find the closest meshing gear covering this key
-        int bestG = -1; double bestScore = 999; double bestR = 999; double bestA = 0;
-        for (int g = 0; g < 3; g++)
+        int bestG = -1; double bestEdgeDist = 999; double bestR = 999; double bestA = 0;
+        for (int g = 0; g < 4; g++)
         {
             double dx = x - AgCGX[g], dy = (y - AgCGY[g]) * 1.12;
             double r = Math.Sqrt(dx * dx + dy * dy);
             double rad = AgCGR[g];
-            if (r > rad + 0.28) continue;
-            double score = r / rad;
-            if (score < bestScore)
+            if (r > rad + 0.32) continue;
+            // prefer the gear whose solid body/rim actually owns this key
+            double ed = r / rad;
+            if (ed < bestEdgeDist)
             {
-                bestScore = score; bestG = g; bestR = r;
-                bestA = Math.Atan2(dy, dx) - baseA * AgCGS[g] + g * 0.52;
+                bestEdgeDist = ed; bestG = g; bestR = r;
+                bestA = Math.Atan2(dy, dx) - baseA * AgCGS[g] + g * 0.45;
             }
         }
         if (bestG >= 0)
@@ -1521,12 +1516,14 @@ public static class AzFx
             double rad = AgCGR[bestG];
             double rn = bestR / rad;
             double teeth = Math.Cos(AgCGT[bestG] * bestA);
-            double spokes = Math.Cos(3.0 * bestA);
-            // solid circular rim + crisp protruding teeth + ruby pivot so the circular silhouette is unmistakable
-            bool isPivot = rn < 0.30;
-            bool isRim = rn >= 0.48 && rn <= 0.78;
-            bool isTooth = rn > 0.74 && rn <= 1.04 && teeth > 0.05;
-            bool isSpoke = rn >= 0.28 && rn < 0.52 && spokes > 0.25;
+            double spokes = Math.Cos((bestG == 2 ? 3.0 : 6.0) * bestA);
+            bool isPivot = rn < (bestG == 2 ? 0.34 : 0.22);
+            // giant off-screen gears get thick architectural rims + huge unmistakable teeth + radial spokes
+            double rimIn = bestG == 2 ? 0.48 : 0.60;
+            double rimOut = bestG == 2 ? 0.78 : 0.82;
+            bool isRim = rn >= rimIn && rn <= rimOut;
+            bool isTooth = rn > (rimOut - 0.04) && rn <= 1.04 && teeth > 0.02;
+            bool isSpoke = rn >= (bestG == 2 ? 0.30 : 0.22) && rn < (rimIn + 0.04) && spokes > 0.32;
             if (isPivot)
             {
                 double[] jc = over ? p[1] : p[4];
@@ -1536,16 +1533,14 @@ public static class AzFx
             {
                 int cs = over ? (1 + ((bestG + 1) % 3)) : AgCGC[bestG];
                 double[] gc = p[cs];
-                double br = isTooth ? 1.0 : (isRim ? 0.92 : 0.82);
+                double br = isTooth ? 1.0 : (isRim ? 0.92 : 0.80);
                 Mix(c, gc, br, c);
-                // mechanical torque wave passing sequentially across the 3 meshed gears on key press!
-                double delay = Math.Abs(bestG - agcTorqueG) * 0.085;
+                double delay = Math.Abs(bestG - agcTorqueG) * 0.075;
                 double ta = t - agcTorqueT - delay;
                 if (ta >= 0 && ta < 0.22) Mix(c, p[4], Clamp01(1.0 - ta / 0.22) * 0.85, c);
             }
         }
 
-        // Direct key-press ruby jewel spark
         double sp = Math.Exp(-9.0 * (t - agcSpark[k]));
         if (sp > 0.03) Mix(c, p[4], Clamp01(sp), c);
     }
