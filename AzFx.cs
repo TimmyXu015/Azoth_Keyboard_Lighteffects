@@ -1001,6 +1001,429 @@ public static class AzFx
         Mix(p[0],p[1],Clamp01(light+root),c);
     }
 
+    // ==================================================================================================
+    //  TOUCH SET (指尖系列): four effects that know WHICH key was pressed, and keep playing by themselves when idle.
+    //  Hits come from AzKeyRate (key index only, kept in a 64-slot ring in memory, never written anywhere).
+    // ==================================================================================================
+    public static readonly int[] HitKey = new int[64];
+    public static volatile int HitSeq = 0;
+    public static void Hit(int k) { if (k >= 0 && k < N) { HitKey[HitSeq % 64] = k; HitSeq = HitSeq + 1; } }
+    //JS-BEGIN
+    // The space bar has one LED under its switch, so it is a weak dot, not a bar: it never carries the picture alone, always
+    // burns at full level, and what it triggers is centred on the row above it.
+    const int SPACE = 74;
+    static double TxHY(int k) { return k == SPACE ? 4.1 : Row[k]; }
+    // Landmarks (地标键): keys an effect may never recolour, so the hands keep their bearings (the un-inkable walls of a
+    // paint map). F and J are the bump keys; Esc, Enter and Up mark the corners.
+    const int LMN = 5;
+    static readonly double[] TxLM = { 47, 50, 0, 55, 69 };
+    static double TxMark(int k) { for (int i = 0; i < LMN; i++) if (TxLM[i] == k) return 1; return 0; }
+    // real key centres: the F row has gaps (Esc | F1-4 | F5-8 | F9-12), which the engine's X table does not have
+    static readonly double[] TxF = { 0.5, 2, 3, 4, 5, 6.25, 7.25, 8.25, 9.25, 10.5, 11.5, 12.5, 13.5 };
+    static double[] TX = new double[N]; static bool txInit = false;
+    static void TxSetup() { txInit = true; for (int k = 0; k < N; k++) TX[k] = k < 13 ? TxF[k] : X[k]; }
+    static int TxI(double v) { return (int)Math.Floor(v); }
+    static double txSeed = 20261222;
+    static double TxRnd() { txSeed = (txSeed * 16807) % 2147483647; return txSeed / 2147483647; }
+
+    // ---------------------------------------------------------------- inkwar (墨战): A, A wet, B, B wet, wall
+    // Two painters hunt for the other side's ground; every key belongs to one side. A key press throws a splat of the
+    // opposite colour at that key, so it always shows. Landmark keys are walls: they take no ink and shade what is behind them.
+    const int IKS = 12;
+    static double[] ikX = new double[2], ikY = new double[2], ikH = new double[2], ikNext = new double[2];
+    static double[] ikOwn = new double[N], ikWet = new double[N];
+    static double[] ikSX = new double[IKS], ikSY = new double[IKS], ikST = new double[IKS], ikSW = new double[IKS], ikSR = new double[IKS], ikSP = new double[IKS];
+    static int ikSN = 0, ikSeq = 0;
+    static double ikT = -1;
+    static void IkSplat(double x, double y, double who, double r)
+    {
+        int i = ikSN % IKS; ikSN = ikSN + 1;
+        ikSX[i] = x; ikSY[i] = y; ikSW[i] = who; ikSR[i] = r; ikST[i] = ikT; ikSP[i] = TxRnd() * 6.283;
+    }
+    static void IkPaint(int k, double who) { if (TxMark(k) < 1 && ikOwn[k] != who) { ikOwn[k] = who; ikWet[k] = ikT; } }
+    static bool IkShade(double sx, double sy, int k)
+    {   // is a wall standing between the splat and key k?
+        double vx = TX[k] - sx, vy = Row[k] - sy, len = vx * vx + vy * vy;
+        if (len < 1.3) return false;
+        for (int i = 0; i < LMN; i++)
+        {
+            int m = TxI(TxLM[i]);
+            double wx = TX[m] - sx, wy = Row[m] - sy, u = (wx * vx + wy * vy) / len;
+            if (m == k || u < 0.12 || u > 0.92) continue;
+            double ex = wx - u * vx, ey = wy - u * vy;
+            if (ex * ex + ey * ey < 0.2) return true;
+        }
+        return false;
+    }
+    static double IkScore(double x, double y, double who)
+    {
+        double s = 0;
+        if (x < 0.6 || x > 15.4 || y < -0.1 || y > 5.1) s = -9;
+        for (int k = 0; k < N; k++)
+        {
+            double dx = TX[k] - x, dy = Row[k] - y;
+            double d = dx * dx + dy * dy;
+            if (d < 2.6 && ikOwn[k] != who) s += 1;
+        }
+        return s;
+    }
+    static void IkStep(double dt)
+    {
+        ikT += dt;
+        for (int i = 0; i < 2; i++)
+        {
+            double best = -99, turn = 0;
+            for (int j = -3; j <= 3; j++)
+            {
+                double h = ikH[i] + j * 0.42;
+                double s = IkScore(ikX[i] + 1.6 * Math.Cos(h), ikY[i] + 1.6 * Math.Sin(h), i) + 0.7 * IkScore(ikX[i] + 3.4 * Math.Cos(h), ikY[i] + 3.4 * Math.Sin(h), i) - 0.25 * Math.Abs(j);
+                if (s > best) { best = s; turn = j; }
+            }
+            double w = turn * 3.4; if (w > 7) w = 7; if (w < -7) w = -7;
+            ikH[i] += w * dt;
+            ikX[i] += 8.5 * dt * Math.Cos(ikH[i]); ikY[i] += 8.5 * dt * Math.Sin(ikH[i]);
+            if (ikX[i] < 0.3) { ikX[i] = 0.3; ikH[i] = Math.PI - ikH[i]; }
+            if (ikX[i] > 15.7) { ikX[i] = 15.7; ikH[i] = Math.PI - ikH[i]; }
+            if (ikY[i] < 0) { ikY[i] = 0; ikH[i] = -ikH[i]; }
+            if (ikY[i] > 5) { ikY[i] = 5; ikH[i] = -ikH[i]; }
+            for (int k = 0; k < N; k++)
+            {
+                double dx = TX[k] - ikX[i], dy = Row[k] - ikY[i];
+                if (dx * dx + dy * dy < 1.15) IkPaint(k, i);
+            }
+            if (ikT > ikNext[i])
+            {   // throw a blob ahead, onto the other side's ground
+                ikNext[i] = ikT + 0.9 + 0.9 * TxRnd();
+                double bx = 0, by = 0, bs = -99;
+                for (int j = 0; j < 6; j++)
+                {
+                    double qx = 1 + 14 * TxRnd(), qy = 5 * TxRnd();
+                    double s = IkScore(qx, qy, i);
+                    if (s > bs) { bs = s; bx = qx; by = qy; }
+                }
+                IkSplat(bx, by, i, 1.7 + 0.7 * TxRnd());
+            }
+        }
+        for (int i = 0; i < IKS; i++)
+        {
+            double age = ikT - ikST[i];
+            if (age < 0 || age > 0.4 || ikSR[i] <= 0) continue;
+            double r = ikSR[i] * (1 - Math.Exp(-13 * age));
+            for (int k = 0; k < N; k++)
+            {
+                double dx = TX[k] - ikSX[i], dy = Row[k] - ikSY[i];
+                double d = Math.Sqrt(dx * dx + dy * dy);
+                double an = Math.Atan2(dy, dx);
+                if (d > ikSR[i] * 1.5 || IkShade(ikSX[i], ikSY[i], k)) continue;
+                if (d < 0.3 || d < r * (1 + 0.3 * Math.Sin(3 * an + ikSP[i]) + 0.16 * Math.Sin(5 * an - 2 * ikSP[i]))) IkPaint(k, ikSW[i]);
+            }
+        }
+    }
+    static void IkUpdate(double t)
+    {
+        AzKeyRate.Level();                                       // keeps the key watcher running
+        if (!txInit) TxSetup();
+        if (ikT < 0 || t < ikT - 1 || t > ikT + 1)
+        {
+            ikT = t; ikSeq = HitSeq;
+            for (int k = 0; k < N; k++) { ikOwn[k] = TX[k] + 0.9 * Math.Sin(2.2 * Row[k]) < 8 ? 0 : 1; ikWet[k] = t - 9; }
+            for (int i = 0; i < IKS; i++) { ikSR[i] = 0; ikST[i] = t - 9; }
+            ikX[0] = 3; ikY[0] = 4; ikH[0] = -0.4; ikX[1] = 13; ikY[1] = 1; ikH[1] = 2.7;
+            ikNext[0] = t + 0.5; ikNext[1] = t + 1;
+        }
+        if (HitSeq - ikSeq > 8) ikSeq = HitSeq - 8;
+        while (ikSeq < HitSeq)
+        {
+            int k = HitKey[ikSeq % 64]; ikSeq = ikSeq + 1;
+            double who = 1 - ikOwn[k];
+            if (TxMark(k) > 0) { ikOwn[k] = who; ikWet[k] = ikT; }       // a wall key alternates between the two teams
+            IkSplat(TX[k], TxHY(k), who, k == SPACE ? 3.1 : 2.4);
+        }
+        while (ikT + 1.0 / 60 <= t) IkStep(1.0 / 60);
+    }
+    static void IkKey(int k, double t, List<double[]> p, double[] c)
+    {
+        int w = ikOwn[k] > 0.5 ? 2 : 0;
+        if (TxMark(k) > 0) { Mix(p[4], p[w], Math.Exp(-7 * (t - ikWet[k])), c); return; }    // steady; blinks only when pressed
+        double x = TX[k], y = Row[k];
+        double sheen = 0.5 + 0.5 * Math.Sin(0.75 * x + (w > 0 ? -1.1 : 1.1) * y - 4.2 * t);
+        double lum = 0.4 + 0.6 * sheen;
+        for (int j = 0; j < 3; j++) c[j] = p[w][j] * lum;
+        double wet = Math.Exp(-5 * (t - ikWet[k]));
+        Mix(c, p[w + 1], Clamp01(1.1 * wet), c);
+        double dx = x - ikX[w > 0 ? 1 : 0], dy = y - ikY[w > 0 ? 1 : 0];
+        Mix(c, p[w + 1], Math.Exp(-1.5 * (dx * dx + dy * dy)), c);
+    }
+
+    // ---------------------------------------------------------------- hive (蜂巢换色): ground, cell colour 1, 2, 3, flash, landmark
+    // The staggered rows are a hex lattice: solid 7-key cells in three colours, no two neighbours alike. A hit sends a
+    // wave from its cell outwards; every cell it reaches flashes and turns to the next colour, so neighbours still differ. Landmark keys never turn.
+    const int HVW = 10;
+    static double[] hvCX = new double[N], hvCY = new double[N], hvD = new double[N], hvC = new double[N];
+    static double[] hvHit = new double[N];
+    static double[] hvWX = new double[HVW], hvWY = new double[HVW], hvWT = new double[HVW];
+    static int hvWN = 0, hvSeq = 0; static double hvT = -1, hvAuto = 0; static bool hvInit = false;
+    static void HvSetup()
+    {
+        hvInit = true;
+        for (int k = 0; k < N; k++)
+        {
+            double best = 1e9;
+            for (int i = -2; i < 9; i++) for (int j = -4; j < 5; j++)
+            {
+                double cx = 1.5 + 2.5 * i + 0.5 * j, cy = 1 + 1.0 * i + 3.0 * j;
+                double dx = TX[k] - cx, dy = Row[k] - cy;
+                double d = dx * dx + 1.15 * dy * dy;
+                if (d < best) { best = d; hvCX[k] = cx; hvCY[k] = cy; hvD[k] = Math.Sqrt(d); hvC[k] = (i - j + 30) % 3; }
+            }
+        }
+    }
+    static void HvWave(double x, double y, double t)
+    {
+        int i = hvWN % HVW; hvWN = hvWN + 1;
+        hvWX[i] = x; hvWY[i] = y; hvWT[i] = t;
+    }
+    static void HvUpdate(double t)
+    {
+        AzKeyRate.Level();
+        if (!txInit) TxSetup();
+        if (!hvInit) HvSetup();
+        if (hvT < 0 || t < hvT - 1 || t > hvT + 1)
+        {
+            for (int i = 0; i < HVW; i++) hvWT[i] = t - 99;
+            for (int k = 0; k < N; k++) hvHit[k] = t - 99;
+            hvSeq = HitSeq; hvAuto = t + 0.4; hvWN = 0;
+        }
+        hvT = t;
+        if (HitSeq - hvSeq > 1) hvSeq = HitSeq - 1;
+        while (hvSeq < HitSeq)
+        {
+            int k = HitKey[hvSeq % 64]; hvSeq = hvSeq + 1; hvHit[k] = t;
+            if (hvWN == 0 || t - hvWT[(hvWN + HVW - 1) % HVW] > 0.34) { HvWave(hvCX[k], hvCY[k], t); hvAuto = t + 1.9; }
+        }
+        if (t > hvAuto) { int k = TxI(TxRnd() * N) % N; HvWave(hvCX[k], hvCY[k], t); hvAuto = t + 1.25; }
+    }
+    static void HvKey(int k, double t, List<double[]> p, double[] c)
+    {
+        if (TxMark(k) > 0) { Mix(p[5], p[1], Math.Exp(-7 * (t - hvHit[k])), c); return; }
+        double turns = hvWN, flash = 0;
+        for (int i = 0; i < HVW; i++)
+        {
+            double dx = hvCX[k] - hvWX[i], dy = hvCY[k] - hvWY[i];
+            double age = t - hvWT[i] - Math.Sqrt(dx * dx + dy * dy) / 12 - 0.045 * hvD[k];
+            if (age < 0) turns -= 1;
+            else if (age < 1) { double f = Math.Exp(-9 * age); if (f > flash) flash = f; }
+        }
+        double q = hvC[k] + turns;
+        int a = 1 + TxI(q - 3 * Math.Floor(q / 3) + 0.01);
+        double run = 0.5 + 0.5 * Math.Sin(0.95 * hvCX[k] + 1.3 * hvCY[k] - 5.2 * t);     // a swell that lights whole cells in turn
+        double lum = hvD[k] < 0.8 ? 1 : 0.4 + 0.6 * run;
+        Mix(p[0], p[a], lum, c);
+        double own = Math.Exp(-8 * (t - hvHit[k]));
+        if (own > flash) flash = own;
+        Mix(c, p[4], 0.85 * flash, c);
+    }
+
+    // ---------------------------------------------------------------- slash (一闪): blade, 4 field colours, landmark
+    // A blade crosses the board; the ground on one side of the cut is wiped to a new colour. Straight, hard edges.
+    // Landmark keys cannot be cut: they stay, and only ring when the blade meets them.
+    const int SLN = 8;
+    static double[] slX = new double[SLN], slY = new double[SLN], slC = new double[SLN], slS = new double[SLN], slT = new double[SLN], slF = new double[SLN];
+    static double[] slK = new double[N], slGlow = new double[N];
+    static int slN = 0, slSeq = 0, slLast = 1; static double slTm = -1, slAuto = 0, slWipe = -9;
+    static void SlCut(double x, double y, double t, bool wipe)
+    {
+        int i = slN % SLN; slN = slN + 1;
+        double a = (0.18 + 0.75 * TxRnd()) * (TxRnd() < 0.5 ? -1 : 1);
+        if (TxRnd() < 0.16) a = 1.25 * (a < 0 ? -1 : 1);
+        double s = TxRnd() < 0.5 ? -1 : 1;                       // blade runs left-to-right or right-to-left
+        slX[i] = x; slY[i] = y; slC[i] = s * Math.Cos(a); slS[i] = s * Math.Sin(a); slT[i] = t;
+        slF[i] = 0;
+        if (wipe) { slLast = 1 + (slLast + TxI(2.99 * TxRnd())) % 4; slF[i] = slLast; slWipe = t; }
+    }
+    static void SlUpdate(double t)
+    {
+        AzKeyRate.Level();
+        if (!txInit) TxSetup();
+        double dt = t - slTm;
+        if (slTm < 0 || dt < -1 || dt > 1)
+        {
+            for (int k = 0; k < N; k++) { slK[k] = TX[k] < 8 + 0.8 * (Row[k] - 2.5) ? 1 : 2; slGlow[k] = 0; }
+            for (int i = 0; i < SLN; i++) slT[i] = t - 99;
+            slSeq = HitSeq; slAuto = t + 0.3; slWipe = t - 9; dt = 0; slLast = 2;
+        }
+        slTm = t;
+        if (HitSeq - slSeq > 3) slSeq = HitSeq - 3;
+        while (slSeq < HitSeq)
+        {
+            int k = HitKey[slSeq % 64]; slSeq = slSeq + 1;
+            SlCut(TX[k], TxHY(k), t, t - slWipe > 0.34); slAuto = t + 1.3;
+        }
+        if (t > slAuto) { SlCut(3 + 10 * TxRnd(), 1 + 3 * TxRnd(), t, true); slAuto = t + 0.85 + 0.3 * TxRnd(); }
+        for (int k = 0; k < N; k++) slGlow[k] *= Math.Exp(-7 * dt);
+        for (int j = SLN; j > 0; j--)
+        {
+            int i = (slN + SLN - j) % SLN;                       // oldest first, so the newest cut wins
+            double age = t - slT[i];
+            if (age < 0 || age > 1.4) continue;
+            for (int k = 0; k < N; k++)
+            {
+                double dx = TX[k] - slX[i], dy = Row[k] - slY[i];
+                double u = dx * slC[i] + dy * slS[i], v = dy * slC[i] - dx * slS[i];
+                double at = (u + 9) / 62;                        // when the tip passes this key
+                double local = age - at;
+                if (local < 0) continue;
+                double line = Math.Exp(-2.4 * v * v) * Math.Exp(-5.5 * local);
+                if (line > slGlow[k]) slGlow[k] = line;
+                double front = v / 24;
+                if (slF[i] > 0 && v > -0.15 && local >= front && local - front < 0.09)
+                {
+                    slK[k] = slF[i];
+                    if (slGlow[k] < 0.3) slGlow[k] = 0.3;
+                }
+            }
+        }
+    }
+    static void SlKey(int k, double t, List<double[]> p, double[] c)
+    {
+        if (TxMark(k) > 0) { Mix(p[5], p[1], Clamp01(slGlow[k]), c); return; }
+        int f = TxI(slK[k] + 0.5);
+        double x = TX[k], y = Row[k];
+        double ang = 0.5 + 0.9 * f;
+        double g = 0.5 + 0.5 * Math.Sin(1.05 * (x * Math.Cos(ang) + 1.4 * y * Math.Sin(ang)) - 6.5 * t);
+        double lum = 0.42 + 0.58 * g;
+        for (int j = 0; j < 3; j++) c[j] = p[f][j] * lum;
+        Mix(c, p[0], Clamp01(slGlow[k] * 1.1), c);
+    }
+
+    // ---------------------------------------------------------------- score (落键谱): ground, left, right, slide, hot, line
+    // A rhythm-game chart: 5 wide lanes, solid blocks and long slides fall to the judgement row (Z row); a hit fires the
+    // whole lane. Typing makes the song faster, and every key you press fires its own lane.
+    // Here the landmark is the judgement row itself: a steady line in its own colour that nothing repaints for long.
+    const int SCN = 32;
+    static double[] scA = new double[SCN], scZ = new double[SCN], scP = new double[SCN], scL = new double[SCN], scK = new double[SCN], scH = new double[SCN];
+    static double[] scFT = new double[5], scFK = new double[5];
+    static int scNn = 0, scSeq = 0, scPat = 0, scLeft = 0; static double scT = -1, scS = 0, scGen = 0, scDrive = 0, scLane = 2, scDirn = 1;
+    static void ScNote(double a, double z, double pos, double len, double kind)
+    {
+        int i = scNn % SCN; scNn = scNn + 1;
+        scA[i] = a; scZ[i] = z; scP[i] = pos; scL[i] = len; scK[i] = kind; scH[i] = 0;
+    }
+    static double ScLaneAt(int i, double q)
+    {
+        double u = Clamp01((q - scP[i]) / scL[i]);
+        return scA[i] + (scZ[i] - scA[i]) * (0.5 - 0.5 * Math.Cos(Math.PI * u));
+    }
+    static void ScChart()
+    {
+        if (scLeft <= 0) { scPat = TxI(4 * TxRnd()) % 4; scLeft = scPat == 3 ? 1 : 5 + TxI(4 * TxRnd()); scDirn = TxRnd() < 0.5 ? -1 : 1; }
+        scLeft = scLeft - 1;
+        if (scPat == 3)
+        {
+            double a = TxRnd() < 0.5 ? 0 : 4;
+            ScNote(a, 4 - a, scGen, 6, 3); ScNote(4 - a, a, scGen + 7, 6, 3);
+            scGen += 14.5; return;
+        }
+        if (scPat == 0)
+        {
+            scLane += scDirn; if (scLane > 4) { scLane = 3; scDirn = -1; } if (scLane < 0) { scLane = 1; scDirn = 1; }
+            ScNote(scLane, scLane, scGen, 0, scLane < 2 ? 1 : scLane > 2 ? 2 : 1 + scLeft % 2); scGen += 2; return;
+        }
+        if (scPat == 1)
+        {
+            double a = scLeft % 2 == 0 ? TxI(2 * TxRnd()) : 3 + TxI(2 * TxRnd());
+            ScNote(a, a, scGen, 0, a < 2 ? 1 : 2); scGen += 2; return;
+        }
+        double q = TxI(2 * TxRnd());
+        ScNote(q, q, scGen, 0, 1); ScNote(4 - q, 4 - q, scGen, 0, 2); scGen += 2.6;
+    }
+    static void ScFire(double lane, double kind, double t) { int i = TxI(lane + 0.5); scFT[i] = t; scFK[i] = kind; }
+    static void ScUpdate(double t, double level)
+    {
+        if (!txInit) TxSetup();
+        double dt = t - scT;
+        if (scT < 0 || dt < -1 || dt > 1)
+        {
+            dt = 0; scSeq = HitSeq; scS = 0; scGen = 1; scNn = 0; scLeft = 0; scDrive = level * 0.5;
+            for (int i = 0; i < SCN; i++) { scP[i] = -99; scL[i] = 0; scH[i] = 1; scK[i] = 1; }
+            for (int i = 0; i < 5; i++) { scFT[i] = t - 99; scFK[i] = 1; }
+        }
+        if (dt < 0) dt = 0;
+        scT = t;
+        double target = level * 0.5;
+        scDrive += (target - scDrive) * (1 - Math.Exp(-dt / (target > scDrive ? 0.25 : 1.2)));
+        scS += dt * (8 + 4 * scDrive);
+        while (scGen < scS + 7) ScChart();
+        if (HitSeq - scSeq > 8) scSeq = HitSeq - 8;
+        while (scSeq < HitSeq) { int k = HitKey[scSeq % 64]; scSeq = scSeq + 1; ScFire(Clamp01(TX[k] / 16.01) * 5 - 0.5, 4, t); }
+        for (int i = 0; i < SCN; i++)
+            if (scH[i] == 0 && scP[i] <= scS) { scH[i] = 1; if (scL[i] <= 0) ScFire(scA[i], scK[i], t); }
+    }
+    static void ScKey(int k, double t, List<double[]> p, double[] c)
+    {
+        double y = Row[k], lane = TX[k] / 3.2 - 0.5;
+        int ln = TxI(lane + 0.5); if (ln > 4) ln = 4;
+        double beat = 0.5 + 0.5 * Math.Cos(6.2832 * (scS + y - 4) / 4);
+        for (int j = 0; j < 3; j++) c[j] = p[0][j] * (0.45 + 0.55 * beat) * (y > 4 ? 1 : 0.8);
+        if (y == 4) Mix(p[5], p[5], 0, c);
+        double age = t - scFT[ln];
+        int fk = TxI(scFK[ln] + 0.5);
+        if (age >= 0 && age < 1)
+        {   // the lane lights from the judgement row upwards
+            double up = Clamp01(1.4 + 34 * age - (4 - y));
+            Mix(c, p[fk], up * Math.Exp(-5 * age), c);
+            if (y >= 4) Mix(c, p[4], Math.Exp(-9 * age), c);
+            if (y == 4) Mix(c, p[5], 1 - Math.Exp(-9 * age), c);
+        }
+        double q = scS + 4 - y;
+        if (y < 5) for (int i = 0; i < SCN; i++)
+        {
+            double off = q - scP[i];
+            if (off < -0.9 || off > scL[i] + 0.9) continue;
+            int kd = TxI(scK[i] + 0.5);
+            if (scL[i] > 0)
+            {
+                double on = Clamp01(1.6 + 1.6 * off) * Clamp01(1.6 + 1.6 * (scL[i] - off));
+                double dx = Math.Abs(lane - ScLaneAt(i, q));
+                double w = Clamp01(2.4 - 3.2 * dx) * on;
+                Mix(c, p[kd], w, c);
+                if (y == 4) Mix(c, p[4], 0.8 * w, c);
+            }
+            else if (scH[i] == 0 && ln == TxI(scA[i] + 0.5)) Mix(c, p[kd], Clamp01(1.5 - 1.5 * Math.Abs(off)), c);
+        }
+        else for (int i = 0; i < SCN; i++)
+        {
+            if (scL[i] <= 0 || scS < scP[i] || scS > scP[i] + scL[i]) continue;
+            double dx = Math.Abs(lane - ScLaneAt(i, scS));
+            Mix(c, p[4], 0.6 * Clamp01(1.8 - 2.4 * dx), c);
+        }
+    }
+
+    // ---------------------------------------------------------------- daylight boost (白天增强), applied to a finished frame
+    // Black opaque caps let little light out: whatever is meant to be bright goes to full, faint grounds stay as they are, muddy half-lit
+    // mixtures lose their grey. Bright colours keep their hue. The space LED is always taken to full level.
+    static double TxBoost(double r, double g, double b, int ch, int k)
+    {
+        double mx = Math.Max(r, Math.Max(g, b)), mn = Math.Min(r, Math.Min(g, b));
+        if (mx < 1) return 0;
+        double m = Clamp01((mx / 255 - 0.06) / 0.62);
+        double grey = 0.6 * mn * (1 - m);
+        double v = (ch == 0 ? r : ch == 1 ? g : b) - grey;
+        double lv = Math.Pow(m, 0.8);
+        if (lv < mx / 255) lv = mx / 255;                        // never darker than the effect itself
+        if (k == SPACE && mx > 40) lv = 1;
+        return 255 * lv * v / (mx - grey);
+    }
+    //JS-END
+    public static void Boost(byte[] rgb)
+    {
+        for (int k = 0; k < N; k++)
+        {
+            double r = rgb[k * 3], g = rgb[k * 3 + 1], b = rgb[k * 3 + 2];
+            for (int i = 0; i < 3; i++) rgb[k * 3 + i] = (byte)Math.Max(0, Math.Min(255, TxBoost(r, g, b, i, k)));
+        }
+    }
+
     public static void Render(string effect, double t, List<double[]> cols, byte[] outRgb, double[] state)
     {
         double[] c = new double[3]; double[] tmp = new double[3];
@@ -1010,6 +1433,22 @@ public static class AzFx
             double x = X[k], y = Row[k];
             switch (effect)
             {
+                case "inkwar":
+                    if (k == 0) IkUpdate(t);
+                    if (cols.Count >= 5) IkKey(k, t, cols, c); else Mix(c0, c1, 0, c);
+                    break;
+                case "hive":
+                    if (k == 0) HvUpdate(t);
+                    if (cols.Count >= 6) HvKey(k, t, cols, c); else Mix(c0, c1, 0, c);
+                    break;
+                case "slash":
+                    if (k == 0) SlUpdate(t);
+                    if (cols.Count >= 6) SlKey(k, t, cols, c); else Mix(c0, c1, 0, c);
+                    break;
+                case "score":
+                    if (k == 0) ScUpdate(t, AzKeyRate.Level());
+                    if (cols.Count >= 6) ScKey(k, t, cols, c); else Mix(c0, c1, 0, c);
+                    break;
                 case "eclipse-tide":
                     if (cols.Count >= 6) EclipseTide(k, x, y, t, cols, c);
                     else Mix(c0, c1, 0, c);
@@ -1310,6 +1749,7 @@ public class AzScene
     public List<double[]> Cols = new List<double[]>();
     public double Speed = 1.0;
     public int Bright = 100;
+    public bool Boost = true;         // daylight boost for animated effects; "boost": false in the design opts out
     public byte[] StaticRgb;          // non-null = static per-key frame
     public string[] Match = new string[0];
 }
@@ -1465,7 +1905,7 @@ public static class AzDirector
     static void Frame(AzScene s, double now, byte[] rgb)
     {
         if (s.StaticRgb != null) Buffer.BlockCopy(s.StaticRgb, 0, rgb, 0, rgb.Length);
-        else AzFx.Render(s.Effect, now * s.Speed, s.Cols, rgb, null);
+        else { AzFx.Render(s.Effect, now * s.Speed, s.Cols, rgb, null); if (s.Boost) AzFx.Boost(rgb); }
         if (s.Bright < 100) for (int i = 0; i < rgb.Length; i++) rgb[i] = (byte)(rgb[i] * s.Bright / 100);
     }
 }
@@ -1666,6 +2106,14 @@ public static class AzKeyRate
     static readonly Stopwatch sw = Stopwatch.StartNew();
     static long heldSince = -1;                    // press time of the oldest key still held down (modifiers excluded), -1 if none
     public const int HoldMs = 400;                 // a key held this long (auto-repeat territory) counts as full speed
+    // virtual key -> key index on this ANSI board (-1 = not on it). Only the index goes to the effects; nothing is stored.
+    static readonly int[] Vk = { 0x1B,0x70,0x71,0x72,0x73,0x74,0x75,0x76,0x77,0x78,0x79,0x7A,0x7B,
+        0xC0,0x31,0x32,0x33,0x34,0x35,0x36,0x37,0x38,0x39,0x30,0xBD,0xBB,0x08,0x2D,
+        0x09,0x51,0x57,0x45,0x52,0x54,0x59,0x55,0x49,0x4F,0x50,0xDB,0xDD,0xDC,0x2E,
+        0x14,0x41,0x53,0x44,0x46,0x47,0x48,0x4A,0x4B,0x4C,0xBA,0xDE,0x0D,0x21,
+        0xA0,0x5A,0x58,0x43,0x56,0x42,0x4E,0x4D,0xBC,0xBE,0xBF,0xA1,0x26,0x22,
+        0xA2,0x5B,0xA4,0x20,0xA5,0,0xA3,0x25,0x28,0x27 };
+    static int KeyOf(int vk) { return Array.IndexOf(Vk, vk); }
     static void Start()
     {
         if (th != null) return;
@@ -1683,7 +2131,7 @@ public static class AzKeyRate
                 if (vk == 0x10 || vk == 0x11 || vk == 0x12) continue;          // generic Shift/Ctrl/Alt duplicate the L/R codes
                 bool down;
                 try { down = (GetAsyncKeyState(vk) & 0x8000) != 0; } catch { return; }
-                if (down && !prev[vk]) { since[vk] = now; lock (gate) { presses.Enqueue(now); } }
+                if (down && !prev[vk]) { since[vk] = now; lock (gate) { presses.Enqueue(now); } AzFx.Hit(KeyOf(vk)); }
                 prev[vk] = down;
                 bool modifier = (vk >= 0xA0 && vk <= 0xA5) || vk == 0x5B || vk == 0x5C || vk == 0x14;   // Shift/Ctrl/Alt/Win/Caps
                 if (down && !modifier && (oldest < 0 || since[vk] < oldest)) oldest = since[vk];

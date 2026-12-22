@@ -1,1 +1,1 @@
-{"name": "日蚀潮汐·粉月", "family": "日蚀潮汐", "skin": "粉月", "type": "animated", "effect": "eclipse-tide", "colors": ["#100013", "#980046", "#ff1e78", "#8464ce", "#d8e5ff", "#ffffff"], "speed": 1, "fps": 30}
+{"name": "日蚀潮汐·粉月", "family": "日蚀潮汐", "skin": "粉月", "type": "animated", "effect": "eclipse-tide", "colors": ["#100013", "#980046", "#ff1e78", "#8464ce", "#d8e5ff", "#ffffff"], "speed": 1, "fps": 30, "boost": false}

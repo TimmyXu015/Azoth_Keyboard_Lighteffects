@@ -8,7 +8,7 @@
 
 ## 能做什么
 
-- **键盘灯效**：电脑实时算、约 30 帧/秒推到每个键。赤轮、故障星空、双层球、弹球、摆浪、双龙戏珠、心电（跟打字速度联动）、彩虹系列、官方渐变预设、万花筒 I / VI……大部分都有多套配色（蓝紫、青绿、金黄、银白、粉、粉金……）。也能一键调用键盘固件自带的 10 种灯效。
+- **键盘灯效**：电脑实时算、约 30 帧/秒推到每个键。赤轮、故障星空、双层球、弹球、摆浪、双龙戏珠、心电（跟打字速度联动）、彩虹系列、官方渐变预设、万花筒 I / VI、指尖系列（墨战 / 蜂巢换色 / 一闪 / 落键谱，知道你按的是哪个键）……大部分都有多套配色（蓝紫、青绿、金黄、银白、粉、粉金……）。也能一键调用键盘固件自带的 10 种灯效。
 - **灯塔提示**：Claude 桌面端发 Windows 通知时，键盘中央亮一下“灯塔”，叠加在当前灯效上。
 - **OLED 屏幕**：任意图片 / GIF 编码上传（实测 6.7 MB、187 帧也能存）；最近 24 个上传一键切回；动画库（`oled\library\<动画>\<变体>.gif`）；固件自带的 6 个动画秒切，且不会冲掉已上传的自定义动画。
 - **托盘切换器**：分「键盘区」和「屏幕区」，每个选项前面都有图标——灯效图标由引擎实时渲染成迷你键盘，GIF 图标是 GIF 自己的画面。屏幕上传期间自动拦住切灯效，避免两边抢通信通道。
@@ -61,7 +61,8 @@ powershell -ExecutionPolicy Bypass -File .\make-shortcut.ps1                    
   - `scenes`：多个方案按前台程序名 `match` 切换，`rotate` 秒数轮播
   - `hardware`：键盘固件自带灯效，`mode` = static / breathing / colorcycle / reactive / wave / ripple / starrynight / quicksand / current / raindrop，可带 `color1` / `color2`、`speed`（slow/normal/fast）
   - `silent`：全黑 + 关屏
-- `effect`（animated）：galaxy、flow、breathe、rain、pulse、fire、wheel（赤轮）、glitch（故障星空）、audio、balls、orb、pendulum（摆浪）、dragons（双龙）、ecg（心电）、rainbow / rainbow-diag / rainbow-ring / rainbow-spin / colorcycle、gradwave（官方渐变预设）、kaleido / kaleido-glass / kaleido6（万花筒）
+- `effect`（animated）：galaxy、flow、breathe、rain、pulse、fire、wheel（赤轮）、glitch（故障星空）、audio、balls、orb、pendulum（摆浪）、dragons（双龙）、ecg（心电）、rainbow / rainbow-diag / rainbow-ring / rainbow-spin / colorcycle、gradwave（官方渐变预设）、kaleido / kaleido-glass / kaleido6（万花筒）、inkwar（墨战）、hive（蜂巢换色）、slash（一闪）、score（落键谱）
+- `boost`：白天增强，电脑推送的灯效默认开（该亮的地方拉满，只变亮不变暗，空格单独拉满）；写 `false` 可以让某个方案保持原样
 - `family` + `skin`：托盘按 family 归成一级菜单，同 family 的多个 skin 展开成二级菜单
 
 ## 协议笔记

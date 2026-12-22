@@ -76,7 +76,7 @@ function To-Scene($j, $match) {
     $s.Name = [string]$j.name
     if ($j.brightness) { $s.Bright = [int]$j.brightness }
     if ($j.type -eq "static") { $s.StaticRgb = (Static-Rgb $j) }
-    else { $s.Effect = [string]$j.effect; $s.Cols = (Palette $j.colors); if ($j.speed) { $s.Speed = [double]$j.speed } }
+    else { $s.Effect = [string]$j.effect; $s.Cols = (Palette $j.colors); if ($j.speed) { $s.Speed = [double]$j.speed }; if ($j.boost -eq $false -and $null -ne $j.boost) { $s.Boost = $false } }
     if ($match) { $s.Match = [string[]]@($match) }
     return $s
 }

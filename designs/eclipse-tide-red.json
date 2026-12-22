@@ -1,1 +1,1 @@
-{"name": "日蚀潮汐·赤青", "family": "日蚀潮汐", "skin": "赤青", "type": "animated", "effect": "eclipse-tide", "colors": ["#00091b", "#0044ce", "#00ebff", "#ac0000", "#ff0000", "#ff6000"], "speed": 1, "fps": 30}
+{"name": "日蚀潮汐·赤青", "family": "日蚀潮汐", "skin": "赤青", "type": "animated", "effect": "eclipse-tide", "colors": ["#00091b", "#0044ce", "#00ebff", "#ac0000", "#ff0000", "#ff6000"], "speed": 1, "fps": 30, "boost": false}
