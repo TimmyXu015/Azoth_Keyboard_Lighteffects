@@ -42,6 +42,10 @@ Read README.md first. This file is the working contract for changes.
   direction once everything is painted. Apply the same idea to any effect that floods the board: a few fixed keys or lines
   keep their colour, and they should act as part of the effect (walls that block ink, keys a blade cannot cut), not as a
   sticker on top.
+- **Colour may give way to the point.** When an effect is about one strong motion or idea, cut the palette down, to one colour and
+  black if that is what makes it hit. Example: 一闪 (slash) is one full colour, a black cut and a one-key white edge; its first
+  version had four colours and the cut got lost. An effect like that needs no landmark keys. If you find that this rule really
+  gets in the way of your design, ignore it for the time being.
 - Leave the look of the 日蚀潮汐 (eclipse-tide) family as GPT designed it: `"boost": false`.
 
 ## Physical facts to design for

@@ -1224,76 +1224,66 @@ public static class AzFx
         Mix(c, p[4], 0.85 * flash, c);
     }
 
-    // ---------------------------------------------------------------- slash (一闪): blade, 4 field colours, landmark
-    // A blade crosses the board; the ground on one side of the cut is wiped to a new colour. Straight, hard edges.
-    // Landmark keys cannot be cut: they stay, and only ring when the blade meets them.
-    const int SLN = 8;
-    static double[] slX = new double[SLN], slY = new double[SLN], slC = new double[SLN], slS = new double[SLN], slT = new double[SLN], slF = new double[SLN];
-    static double[] slK = new double[N], slGlow = new double[N];
-    static int slN = 0, slSeq = 0, slLast = 1; static double slTm = -1, slAuto = 0, slWipe = -9;
-    static void SlCut(double x, double y, double t, bool wipe)
-    {
-        int i = slN % SLN; slN = slN + 1;
-        double a = (0.18 + 0.75 * TxRnd()) * (TxRnd() < 0.5 ? -1 : 1);
-        if (TxRnd() < 0.16) a = 1.25 * (a < 0 ? -1 : 1);
-        double s = TxRnd() < 0.5 ? -1 : 1;                       // blade runs left-to-right or right-to-left
-        slX[i] = x; slY[i] = y; slC[i] = s * Math.Cos(a); slS[i] = s * Math.Sin(a); slT[i] = t;
-        slF[i] = 0;
-        if (wipe) { slLast = 1 + (slLast + TxI(2.99 * TxRnd())) % 4; slF[i] = slLast; slWipe = t; }
-    }
+    // ---------------------------------------------------------------- slash (一闪): light, cut, edge
+    // Owner's idea: the board burns in one full colour. A key press opens a black cut along its row, from the key outwards;
+    // the light closes behind it; after a beat of stillness a black ring bursts from the same key across the whole board.
+    // Fast typing makes every cut and ring thinner, so the board stays lit and each stroke still has light to cut.
+    // One colour and black only, so that nothing competes with the cut. The white edge is one key wide and only on the blade.
+    const int SLN = 20;
+    const double SLV = 52, SLHOLD = 0.15, SLWAIT = 0.5, SLRING = 25;      // blade keys/s, dark time, press-to-ring delay, ring keys/s
+    static double[] slX = new double[SLN], slY = new double[SLN], slT = new double[SLN], slB = new double[SLN], slW = new double[SLN];
+    static int slN = 0, slSeq = 0; static double slTm = -1;
     static void SlUpdate(double t)
     {
         AzKeyRate.Level();
         if (!txInit) TxSetup();
-        double dt = t - slTm;
-        if (slTm < 0 || dt < -1 || dt > 1)
+        if (slTm < 0 || t < slTm - 1 || t > slTm + 1)
         {
-            for (int k = 0; k < N; k++) { slK[k] = TX[k] < 8 + 0.8 * (Row[k] - 2.5) ? 1 : 2; slGlow[k] = 0; }
             for (int i = 0; i < SLN; i++) slT[i] = t - 99;
-            slSeq = HitSeq; slAuto = t + 0.3; slWipe = t - 9; dt = 0; slLast = 2;
+            slSeq = HitSeq;
         }
         slTm = t;
-        if (HitSeq - slSeq > 3) slSeq = HitSeq - 3;
+        if (HitSeq - slSeq > 6) slSeq = HitSeq - 6;
         while (slSeq < HitSeq)
         {
             int k = HitKey[slSeq % 64]; slSeq = slSeq + 1;
-            SlCut(TX[k], TxHY(k), t, t - slWipe > 0.34); slAuto = t + 1.3;
-        }
-        if (t > slAuto) { SlCut(3 + 10 * TxRnd(), 1 + 3 * TxRnd(), t, true); slAuto = t + 0.85 + 0.3 * TxRnd(); }
-        for (int k = 0; k < N; k++) slGlow[k] *= Math.Exp(-7 * dt);
-        for (int j = SLN; j > 0; j--)
-        {
-            int i = (slN + SLN - j) % SLN;                       // oldest first, so the newest cut wins
-            double age = t - slT[i];
-            if (age < 0 || age > 1.4) continue;
-            for (int k = 0; k < N; k++)
-            {
-                double dx = TX[k] - slX[i], dy = Row[k] - slY[i];
-                double u = dx * slC[i] + dy * slS[i], v = dy * slC[i] - dx * slS[i];
-                double at = (u + 9) / 62;                        // when the tip passes this key
-                double local = age - at;
-                if (local < 0) continue;
-                double line = Math.Exp(-2.4 * v * v) * Math.Exp(-5.5 * local);
-                if (line > slGlow[k]) slGlow[k] = line;
-                double front = v / 24;
-                if (slF[i] > 0 && v > -0.15 && local >= front && local - front < 0.09)
-                {
-                    slK[k] = slF[i];
-                    if (slGlow[k] < 0.3) slGlow[k] = 0.3;
-                }
-            }
+            double gap = t - slT[(slN + SLN - 1) % SLN];
+            int i = slN % SLN; slN = slN + 1;
+            slX[i] = TX[k]; slY[i] = Row[k]; slT[i] = t;
+            slW[i] = Clamp01((gap - 0.12) / 0.45);               // 1 = a single stroke, 0 = a flurry
+            slB[i] = k == SPACE ? 1 : 0;                         // space: the heavy blow, two rows deep
         }
     }
     static void SlKey(int k, double t, List<double[]> p, double[] c)
     {
-        if (TxMark(k) > 0) { Mix(p[5], p[1], Clamp01(slGlow[k]), c); return; }
-        int f = TxI(slK[k] + 0.5);
-        double x = TX[k], y = Row[k];
-        double ang = 0.5 + 0.9 * f;
-        double g = 0.5 + 0.5 * Math.Sin(1.05 * (x * Math.Cos(ang) + 1.4 * y * Math.Sin(ang)) - 6.5 * t);
-        double lum = 0.42 + 0.58 * g;
-        for (int j = 0; j < 3; j++) c[j] = p[f][j] * lum;
-        Mix(c, p[0], Clamp01(slGlow[k] * 1.1), c);
+        double dark = 0, edge = 0;
+        for (int i = 0; i < SLN; i++)
+        {
+            double age = t - slT[i];
+            if (age < 0 || age > 1.4) continue;
+            double dx = Math.Abs(TX[k] - slX[i]), dy = Math.Abs(Row[k] - slY[i]);
+            double hold = 0.08 + (SLHOLD - 0.08) * slW[i];
+            if (dy < 0.5 || (slB[i] > 0 && dy < 1.5))
+            {   // first: the cut
+                double a = age - dx / SLV;                       // time since the blade passed this key
+                if (a >= 0 && a < hold + 0.08)
+                {
+                    double d = Clamp01((hold + 0.08 - a) / 0.08);
+                    if (d > dark) dark = d;
+                    if (a < 0.034 && dy < 0.5) edge = 1;
+                }
+            }
+            double r = (age - SLWAIT) * SLRING;                  // then: the ring
+            if (r > 0)
+            {
+                double w = 0.95 + 0.75 * slW[i] + 0.35 * slB[i];
+                double q = r - Math.Sqrt(dx * dx + 1.5 * dy * dy);
+                double d = Clamp01(q * 1.6 + 0.5) * Clamp01((2 * w - q) * 1.4);
+                if (d > dark) dark = d;
+            }
+        }
+        Mix(p[0], p[1], dark, c);
+        Mix(c, p[2], edge, c);
     }
 
     // ---------------------------------------------------------------- score (落键谱): ground, left, right, slide, hot, line
@@ -1443,7 +1433,7 @@ public static class AzFx
                     break;
                 case "slash":
                     if (k == 0) SlUpdate(t);
-                    if (cols.Count >= 6) SlKey(k, t, cols, c); else Mix(c0, c1, 0, c);
+                    if (cols.Count >= 3) SlKey(k, t, cols, c); else Mix(c0, c1, 0, c);
                     break;
                 case "score":
                     if (k == 0) ScUpdate(t, AzKeyRate.Level());

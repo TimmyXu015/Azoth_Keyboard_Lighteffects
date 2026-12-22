@@ -125,7 +125,10 @@ function Design-Thumb($j, [string]$path) {
             $buf = [byte[]]::new($n * 3)
             # sparse effects (a few moving objects) get the brightest of several moments; everything else one moment
             $times = if (@("glitch","balls","dragons","ecg","pendulum","orb","wheel") -contains [string]$j.effect) { @(1.3, 2.9, 4.7, 6.1) } else { @(2.9) }
+            # slash is one plain colour until a key is pressed: press G for its icon and keep the moment of the cut
+            $slash = ([string]$j.effect -eq "slash"); if ($slash) { $times = @(2.9, 2.91, 3.0) }
             foreach ($t in $times) {
+                if ($slash) { [Array]::Clear($acc, 0, $acc.Length); if ($t -eq 2.91) { [void]$script:engType.GetMethod("Hit").Invoke($null, [object[]]@([int]48)) } }
                 $argv = [object[]]::new(5)
                 $argv[0] = [string]$j.effect; $argv[1] = [double]$t; $argv[2] = $cols.PSObject.BaseObject; $argv[3] = $buf; $argv[4] = $null
                 [void]$script:engRender.Invoke($null, $argv)
@@ -196,7 +199,7 @@ $tray.Icon = $icon; $tray.Text = "夜魔 EX 灯效"; $tray.Visible = $true
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $tray.ContextMenuStrip = $menu
 
-$order = @("showcase.json","inkwar-redblue.json","inkwar-pinkgold.json","inkwar-purpleyellow.json","inkwar-orangeteal.json","hive-pinkgold.json","hive-redgold.json","hive-glacier.json","hive-lime.json","slash-redgold.json","slash-pinkgold.json","slash-cold.json","slash-redpurple.json","score-pinkcyan.json","score-redgold.json","score-pinkgold.json","score-aurora.json","chilun.json","orb.json","balls.json","glitch-cyan.json","glitch-gold.json","glitch-purple.json","glitch-red.json","pendulum.json","dragons.json","dragons_gold.json","ecg.json","ecg_green.json","rainbow-wave.json","rainbow-diag.json","rainbow-ring.json","rainbow-spin.json","rainbow-cycle.json","hw-static.json","hw-breathing.json","hw-colorcycle.json","hw-wave.json","hw-ripple.json","hw-reactive.json","hw-starrynight.json","hw-quicksand.json","hw-current.json","hw-raindrop.json","smart-scenes.json","hw-gold-starry.json","silent.json")
+$order = @("showcase.json","inkwar-redblue.json","inkwar-pinkgold.json","inkwar-purpleyellow.json","inkwar-orangeteal.json","hive-pinkgold.json","hive-redgold.json","hive-glacier.json","hive-lime.json","slash-red.json","slash-gold.json","slash-pink.json","slash-white.json","score-pinkcyan.json","score-redgold.json","score-pinkgold.json","score-aurora.json","chilun.json","orb.json","balls.json","glitch-cyan.json","glitch-gold.json","glitch-purple.json","glitch-red.json","pendulum.json","dragons.json","dragons_gold.json","ecg.json","ecg_green.json","rainbow-wave.json","rainbow-diag.json","rainbow-ring.json","rainbow-spin.json","rainbow-cycle.json","hw-static.json","hw-breathing.json","hw-colorcycle.json","hw-wave.json","hw-ripple.json","hw-reactive.json","hw-starrynight.json","hw-quicksand.json","hw-current.json","hw-raindrop.json","smart-scenes.json","hw-gold-starry.json","silent.json")
 $groups = [ordered]@{ "scenes" = "轮播 / 场景"; "animated" = "动画"; "static" = "逐键"; "hardware" = "官方灯效（键盘自带）"; "silent" = "静默" }
 
 function Build-Menu {
