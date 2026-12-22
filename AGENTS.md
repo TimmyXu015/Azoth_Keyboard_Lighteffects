@@ -17,6 +17,26 @@ Read README.md first. This file is the working contract for changes.
   that talks to the screen.
 - The animation worker is the only long-running HID writer. One-shot commands stop it first and restart it after.
 
+## Screen uploads: hands off the keyboard (传屏幕时别动键盘)
+Sending a GIF to the screen takes 2 to 8 minutes over the same slow channel as the lighting. Interrupting it ruins the upload.
+- **Before you do anything on the owner's PC, run `powershell -ExecutionPolicy Bypass -File azfx.ps1 -Busy`.** It prints `BUSY` or
+  `FREE` and touches nothing.
+- While it says `BUSY`, do **not**: apply or stop a design, install or overwrite engine files (`AzFx.cs`, `AzHid.cs`,
+  `azfx.ps1`, `tray.ps1`), rebuild `AzLight.dll`, restart the tray, send any HID command, or end a PowerShell process.
+  Wait and ask again; don't work around it.
+- Reading files, writing on your own branch outside that folder, and pushing to GitHub are fine at any time. They never reach
+  the keyboard.
+- `azfx.ps1` itself refuses every command during an upload (exit code 3). Don't remove that check, and don't open the keyboard's
+  HID interface from your own script.
+
+## Several agents share one folder
+Claude, GPT/Codex and others all work for the same owner, sometimes at the same time, in the same `AzothLab` folder.
+- Run `git status` and look at the branch first. Uncommitted changes you didn't make belong to someone who may still be working.
+- Never replace a whole file that has someone else's uncommitted changes. Edit only your own block (each effect in `AzFx.cs` has
+  its own prefix and header) and leave the rest byte for byte.
+- Don't switch branches, stash, reset or clean while someone else's work is uncommitted.
+- Commit your own work on your own branch as soon as it works, and say in the message which agent made it.
+
 ## Files and encodings
 - `.ps1` files that contain Chinese text must be saved as **UTF-8 with BOM** (PowerShell 5.1 reads BOM-less files as ANSI).
   `.gitattributes` keeps bytes as they are; don't normalise line endings or strip BOMs.

@@ -33,7 +33,7 @@ powershell -ExecutionPolicy Bypass -File .\make-shortcut.ps1                    
 
 | 文件 | 作用 |
 |---|---|
-| `azfx.ps1` | 总入口：`-Design x.json` 应用灯效；`-Stop`；`-Status`；`-Flash`（灯塔）；`-OledImage` / `-OledUpload` 上传屏幕；`-OledPreset 0..5` 切固件自带动画；`-OledShowCustom` 切回自定义动画 |
+| `azfx.ps1` | 总入口：`-Design x.json` 应用灯效；`-Stop`；`-Status`；`-Flash`（灯塔）；`-OledImage` / `-OledUpload` 上传屏幕；`-OledPreset 0..5` 切固件自带动画；`-OledShowCustom` 切回自定义动画；`-Busy` 查询是否正在传屏幕（传的时候其他命令都会被拒绝） |
 | `AzHid.cs` | Windows HID 读写（带读写超时） |
 | `AzFx.cs` | 灯效引擎（所有动画、场景切换、灯塔叠加、打字速度检测）+ 屏幕编码 / 上传（`AzOled`） |
 | `tray.ps1` / `launch-tray.vbs` | 托盘菜单 / 无窗口启动器 |

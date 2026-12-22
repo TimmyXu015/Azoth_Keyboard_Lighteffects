@@ -2,9 +2,22 @@
 #   azfx.ps1 -Design designs\name.json     apply a design (hardware / static / animated)
 #   azfx.ps1 -Stop                         stop a running animation
 #   azfx.ps1 -Status                       show device state and running animation
-param([string]$Design, [string]$OledUpload, [string]$OledImage, [string]$OledLabel, [string]$OledSource, [int]$MaxFrames = 60, [int]$OledPreset = -1, [switch]$OledShowCustom, [switch]$Flash, [switch]$Stop, [switch]$Status, [switch]$AudioTest, [switch]$Worker, [double]$Seconds = 0)
+#   azfx.ps1 -Busy                         BUSY while a file is being sent to the screen, else FREE (touches nothing)
+param([string]$Design, [string]$OledUpload, [string]$OledImage, [string]$OledLabel, [string]$OledSource, [int]$MaxFrames = 60, [int]$OledPreset = -1, [switch]$OledShowCustom, [switch]$Flash, [switch]$Stop, [switch]$Status, [switch]$Busy, [switch]$AudioTest, [switch]$Worker, [double]$Seconds = 0)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+# While a file is being sent to the screen the keyboard belongs to that upload: no other command may compile, stop, start or
+# send anything. This runs before everything else, so it also covers a freshly edited engine.
+function Test-Upload {
+    $m = $null
+    try { $m = [System.Threading.Mutex]::OpenExisting("Global\AzothExOledUpload") } catch { return $false }
+    try { if ($m.WaitOne(0)) { $m.ReleaseMutex(); return $false }; return $true }
+    catch [System.Threading.AbandonedMutexException] { try { $m.ReleaseMutex() } catch {}; return $false }
+    finally { $m.Dispose() }
+}
+$uploading = Test-Upload
+if ($Busy) { if ($uploading) { "BUSY" } else { "FREE" }; return }
+if ($uploading) { "BUSY: a file is being sent to the screen. Nothing was changed; try again when 'azfx.ps1 -Busy' says FREE."; exit 3 }
 $dll = Join-Path $here "AzLight.dll"
 $srcs = @((Join-Path $here "AzHid.cs"), (Join-Path $here "AzFx.cs"))
 $stale = -not (Test-Path $dll)
