@@ -61,7 +61,7 @@ aside for that effect and say so.
   everything is painted. An effect that floods the whole board gains from something that stays put. What that is, where it
   sits, which colour it has, and whether your effect needs it at all, is up to you.
 - **Colour may give way to the point.** When one motion or idea has to hit hard, a smaller palette is fine.
-- **Surprise is welcome.** Variety between effects is worth more than consistency.
+- **A change of flavour is welcome** now and then; the same solution doesn't have to come back every time.
 
 ## Physical facts
 - Black PBT caps in a gold case: light only leaves through the legends and the gaps between keys, so it looks weaker than on
