@@ -1227,14 +1227,15 @@ public static class AzFx
     }
 
     // ---------------------------------------------------------------- slash (一闪): light, cut, edge
-    // Owner's idea: the board burns in one full colour. A key press opens a black cut along its row, from the key outwards;
-    // the light closes behind it; after a beat of stillness a black ring bursts from the same key across the whole board.
+    // Owner's idea: the board burns in one full colour. A key press opens a black cut along its row, from the key outwards.
+    // The cut runs right through the board and stands open, whole, then snaps shut at once; after a beat of stillness a
+    // black ring leaves the same key and crosses the board slowly. Fast blade, slow wave: the contrast makes the cut.
     // Fast typing makes every cut and ring thinner, so the board stays lit and each stroke still has light to cut.
     // One colour and black only, so that nothing competes with the cut. The white edge is one key wide and only on the blade.
-    const int SLN = 20;
-    const double SLV = 52, SLHOLD = 0.15, SLWAIT = 0.5, SLRING = 25;      // blade keys/s, dark time, press-to-ring delay, ring keys/s
-    static double[] slX = new double[SLN], slY = new double[SLN], slT = new double[SLN], slB = new double[SLN], slW = new double[SLN];
-    static int slN = 0, slSeq = 0; static double slTm = -1;
+    const int SLN = 32;
+    const double SLV = 72, SLSHUT = 0.44, SLWAIT = 0.6, SLRING = 12;      // blade keys/s, press-to-shut, press-to-ring, ring keys/s
+    static double[] slX = new double[SLN], slY = new double[SLN], slT = new double[SLN], slB = new double[SLN], slW = new double[SLN], slR = new double[SLN];
+    static int slN = 0, slSeq = 0; static double slTm = -1, slLastRing = -9;
     static void SlUpdate(double t)
     {
         AzKeyRate.Level();
@@ -1242,7 +1243,7 @@ public static class AzFx
         if (slTm < 0 || t < slTm - 1 || t > slTm + 1)
         {
             for (int i = 0; i < SLN; i++) slT[i] = t - 99;
-            slSeq = HitSeq;
+            slSeq = HitSeq; slLastRing = t - 9;
         }
         slTm = t;
         if (HitSeq - slSeq > 6) slSeq = HitSeq - 6;
@@ -1254,6 +1255,8 @@ public static class AzFx
             slX[i] = TX[k]; slY[i] = Row[k]; slT[i] = t;
             slW[i] = Clamp01((gap - 0.12) / 0.45);               // 1 = a single stroke, 0 = a flurry
             slB[i] = k == SPACE ? 1 : 0;                         // space: the heavy blow, two rows deep
+            slR[i] = 0;                                          // in a flurry only every few cuts send a ring
+            if (t - slLastRing > 0.3 || slB[i] > 0) { slR[i] = 1; slLastRing = t; }
         }
     }
     static void SlKey(int k, double t, List<double[]> p, double[] c)
@@ -1262,23 +1265,23 @@ public static class AzFx
         for (int i = 0; i < SLN; i++)
         {
             double age = t - slT[i];
-            if (age < 0 || age > 1.4) continue;
+            if (age < 0 || age > 2.4) continue;
             double dx = Math.Abs(TX[k] - slX[i]), dy = Math.Abs(Row[k] - slY[i]);
-            double hold = 0.08 + (SLHOLD - 0.08) * slW[i];
             if (dy < 0.5 || (slB[i] > 0 && dy < 1.5))
             {   // first: the cut
                 double a = age - dx / SLV;                       // time since the blade passed this key
-                if (a >= 0 && a < hold + 0.08)
+                double shut = dx / SLV + 0.1;                    // flurry: closes right behind the blade
+                if (SLSHUT > shut) shut += slW[i] * (SLSHUT - shut);     // single stroke: the whole row at the same instant
+                if (a >= 0 && age < shut)
                 {
-                    double d = Clamp01((hold + 0.08 - a) / 0.08);
-                    if (d > dark) dark = d;
+                    dark = 1;
                     if (a < 0.034 && dy < 0.5) edge = 1;
                 }
             }
             double r = (age - SLWAIT) * SLRING;                  // then: the ring
-            if (r > 0)
+            if (r > 0 && slR[i] > 0)
             {
-                double w = 0.95 + 0.75 * slW[i] + 0.35 * slB[i];
+                double w = 0.7 + 0.9 * slW[i] + 0.4 * slB[i];
                 double q = r - Math.Sqrt(dx * dx + 1.5 * dy * dy);
                 double d = Clamp01(q * 1.6 + 0.5) * Clamp01((2 * w - q) * 1.4);
                 if (d > dark) dark = d;
