@@ -1228,13 +1228,14 @@ public static class AzFx
 
     // ---------------------------------------------------------------- slash (一闪): light, cut, edge
     // Owner's idea: the board burns in one full colour. A key press opens a black cut through that key, from the key outwards:
-    // level, upright or slanting at random, never the same kind twice running.
+    // level, or on one shallow slant to either side, at random and never the same twice running. The board is wide and low, so
+    // every cut is a long stroke across it, with the same speed and weight; steep cuts look short and foreign.
     // The cut runs right through the board and stands open, whole, then snaps shut at once; after a beat of stillness a
     // black ring leaves the same key and crosses the board slowly. Fast blade, slow wave: the contrast makes the cut.
     // Fast typing makes every cut and ring thinner, so the board stays lit and each stroke still has light to cut.
     // One colour and black only, so that nothing competes with the cut. The white edge is one key wide and only on the blade.
     const int SLN = 32;
-    const double SLV = 72, SLSHUT = 0.44, SLWAIT = 0.6, SLRING = 12;      // blade keys/s, press-to-shut, press-to-ring, ring keys/s
+    const double SLV = 72, SLSHUT = 0.44, SLWAIT = 0.6, SLRING = 12, SLANT = 0.4;     // blade keys/s, press-to-shut, press-to-ring, ring keys/s, slope
     static double[] slX = new double[SLN], slY = new double[SLN], slT = new double[SLN], slB = new double[SLN], slW = new double[SLN], slR = new double[SLN];
     static double[] slC = new double[SLN], slS = new double[SLN], slHalf = new double[N];      // direction of each cut; half key widths
     static int slN = 0, slSeq = 0, slKind = 0; static double slTm = -1, slLastRing = -9;
@@ -1268,13 +1269,14 @@ public static class AzFx
             slX[i] = TX[k]; slY[i] = Row[k]; slT[i] = t;
             slW[i] = Clamp01((gap - 0.12) / 0.45);               // 1 = a single stroke, 0 = a flurry
             slB[i] = k == SPACE ? 1 : 0;                         // space: the heavy blow, a wider cut
-            slKind = (slKind + 1 + TxI(1.999 * TxRnd())) % 3;    // 0 level, 1 upright, 2 slanting
-            double ang = slKind == 0 ? 0 : slKind == 1 ? Math.PI / 2 : 0.42 + 0.42 * TxRnd();
-            if (slKind == 2)
-            {   // near an edge only one of the two slants runs through the board: take the long one
-                double down = SlLength(slX[i], slY[i], Math.Tan(ang)), up = SlLength(slX[i], slY[i], -Math.Tan(ang));
-                if (up > 1.5 * down || (down <= 1.5 * up && TxRnd() < 0.5)) ang = -ang;
+            slKind = (slKind + 1 + TxI(1.999 * TxRnd())) % 3;    // 0 level, 1 falling, 2 rising
+            double slope = slKind == 0 ? 0 : slKind == 1 ? SLANT : -SLANT;
+            if (slKind > 0)
+            {   // too close to a corner for a long stroke: slant the other way, or cut level
+                if (SlLength(slX[i], slY[i], slope) < 9) { slope = -slope; slKind = 3 - slKind; }
+                if (SlLength(slX[i], slY[i], slope) < 9) { slope = 0; slKind = 0; }
             }
+            double ang = Math.Atan(slope);
             slC[i] = Math.Cos(ang); slS[i] = Math.Sin(ang);
             slR[i] = 0;                                          // in a flurry only every few cuts send a ring
             if (t - slLastRing > 0.3 || slB[i] > 0) { slR[i] = 1; slLastRing = t; }
@@ -1293,7 +1295,7 @@ public static class AzFx
             double reach = (half * Math.Abs(slS[i]) + 0.5 * Math.Abs(slC[i])) * (1 - 0.5 * Math.Abs(slC[i] * slS[i]));    // does the line cross this key?
             if (off < reach + 0.9 * slB[i])
             {   // first: the cut
-                double pass = run / (SLV - 42 * Math.Abs(slS[i]));       // the board is only six rows tall: a slower blade for steep cuts
+                double pass = run / SLV;
                 double a = age - pass;                           // time since the blade passed this key
                 double shut = pass + 0.1;                        // flurry: closes right behind the blade
                 if (SLSHUT > shut) shut += slW[i] * (SLSHUT - shut);     // single stroke: the whole cut at the same instant
