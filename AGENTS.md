@@ -64,9 +64,11 @@ aside for that effect and say so.
 - **A change of flavour is welcome** now and then; the same solution doesn't have to come back every time.
 
 ## Physical facts
-- Black PBT caps in a gold case: light only leaves through the legends and the gaps between keys, so it looks weaker than on
-  a screen, above all in daylight.
-- The space bar has a single LED under its switch: it shows as a weak dot, not as a lit bar.
+- **Caps and case change.** What is on the keyboard now, and how light leaves it, is at the very top of `README.md`
+  (「键盘当前状态」). Read it before you design; don't rely on what you remember. When the owner tells you about a hardware change,
+  update that section and its date first.
+- Every key has one LED under its switch, wide keys and the space bar too. With any caps, the space bar shows as a dot in the
+  middle, not as a lit bar.
 - The LEDs shift some colours: pure yellow looks lime, slightly pinkish reds look washed out. Very slow motion reads as
   frozen, very fast motion as flicker.
 - The F row has gaps that `AzFx.X` ignores. `TX` holds the real key centres (call `TxSetup` once).

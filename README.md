@@ -1,5 +1,19 @@
 ﻿# AzothLab — ROG Azoth Extreme（夜魔 EX）自制灯效与 OLED 屏幕工具
 
+## 键盘当前状态
+
+> 更新于 **2026-12-24**。设计灯效前先看这里：键帽一换，光的样子就全变了。换了硬件就先改这一节。
+
+| 部位 | 现在是什么 | 对灯光的影响 |
+|---|---|---|
+| 键帽 | 半透明黑色 PC 帽 | 整颗帽子的顶面和侧面都透光，颜色能连成片；帽顶正中轴心处有一小块暗影；字符是白色的，不靠灯光显示 |
+| 长键 | Tab、Caps、Enter、两个 Shift、Backspace | 每个键只有一颗灯，灯附近亮，两端偏暗 |
+| 空格 | 同款 PC 帽 | 只有正中轴体处一个光点，不会整条亮 |
+| 外壳 | 金色金属壳，斜向刀纹 | 金色边框一直在画面外圈 |
+| 连接 | USB 有线 | 灯效和传屏幕都走这根线 |
+
+上一套键帽：黑色不透光 PBT（到 2026-12-24 为止），光只从字符和键缝漏出来，比现在暗得多。墨战、蜂巢换色、一闪、落键谱是按那套键帽设计的。
+
 > Unofficial lighting + OLED toolkit for the **ASUS ROG Azoth Extreme** keyboard on Windows: a 30 fps per-key lighting engine with ~100 designs, a tray switcher, and an OLED animation uploader — no Armoury Crate or Gear Link needed.
 >
 > **非官方项目**，与 ASUS / ROG 无关。ROG、Azoth、Gear Link 是 ASUS 的商标。仓库里**不包含**任何 ASUS 的程序、固件或官方图片素材。使用风险自负——写错命令最坏情况是键盘控制接口卡住，拔插 USB 即可恢复（本工具从不写键盘闪存）。
