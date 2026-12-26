@@ -1437,6 +1437,294 @@ public static class AzFx
         return 255 * lv * v / (mx - grey);
     }
     //JS-END
+    // ==================================================================================================
+    //  ANTIGRAVITY SET (反重力精选 — by Antigravity): two crisp, discrete-stepped, landmark-free effects
+    //  tuned for black shine-through PBT caps in a Desert Gold case:
+    //    - clockwork (精密齿轮): 5 interlocking mechanical gears with escapement tick-tock & winding overdrive
+    //    - tetris    (霓虹方块): 16x6 horizontal-gravity neon Tetris with hard-drop & golden column blasts
+    //  Helper prefixes: AgC* (clockwork), AgT* (tetris).
+    // ==================================================================================================
+
+    // ---------------------------------------------------------------- clockwork (精密齿轮 — 破框微距机芯):
+    // cols = dialPlate, mainGold, gearCyan, gearAccent, rubyJewel
+    // Macro watch-window framing: 3 giant gears have their hubs OUTSIDE the keyboard so only monumental curved
+    // tooth arcs sweep through the 16x6 frame, meshing with 1 full high-speed ruby-pivoted escapement gear inside!
+    // Every gear shares matched rim pitch speed (omega * r = const) and snaps in crisp mechanical tick-tock steps.
+    static double agcT = -1, agcPhase = 0, agcTension = 0.28, agcOver = 0, agcTorqueT = -9;
+    static int agcSeq = 0, agcTorqueG = 0;
+    static double[] agcSpark = new double[N];
+    // 4 macro-framed gears:
+    //   G0: Giant bottom-left off-screen golden barrel (hub outside bottom-left)
+    //   G1: Giant top-center off-screen cyan drive wheel (hub above F-row)
+    //   G2: Crisp in-frame lower-right fast accent wheel (full ruby jewel hub visible!)
+    //   G3: Giant far-right off-screen golden wheel (hub past the right edge)
+    static readonly double[] AgCGX = {  1.6,   7.4,  11.3,  18.2 };
+    static readonly double[] AgCGY = {  6.6,  -2.2,   3.8,   1.2 };
+    static readonly double[] AgCGR = {  5.85,  4.95,  2.55,  5.05 };
+    static readonly double[] AgCGT = { 14.0,  12.0,   6.0,  12.0 };
+    static readonly double[] AgCGS = {  0.75, -0.89,  1.72, -0.87 };
+    static readonly int[]    AgCGC = {  1,     2,     3,     1 };
+    static void AgCUpdate(double t)
+    {
+        AzKeyRate.Level();
+        if (!txInit) TxSetup();
+        if (agcT < 0 || t < agcT - 1 || t > agcT + 1)
+        {
+            agcT = t; agcSeq = HitSeq; agcPhase = 2.2; agcTension = 0.36; agcOver = 0; agcTorqueT = t - 9;
+            for (int k = 0; k < N; k++) agcSpark[k] = t - 99;
+        }
+        double dt = Math.Max(0, Math.Min(0.2, t - agcT));
+        agcT = t;
+        if (HitSeq - agcSeq > 8) agcSeq = HitSeq - 8;
+        while (agcSeq < HitSeq)
+        {
+            int k = HitKey[agcSeq % 64]; agcSeq = agcSeq + 1;
+            agcSpark[k] = t;
+            double kx = TX[k], ky = TxHY(k), bd = 1e9;
+            for (int g = 0; g < 4; g++)
+            {
+                double dx = kx - AgCGX[g], dy = ky - AgCGY[g];
+                double d = Math.Abs(Math.Sqrt(dx * dx + dy * dy) - AgCGR[g] * 0.78);
+                if (d < bd) { bd = d; agcTorqueG = g; }
+            }
+            agcTorqueT = t;
+            if (agcOver <= 0)
+            {
+                agcTension = Clamp01(agcTension + (k == SPACE ? 0.22 : 0.13));
+                if (agcTension >= 0.99) agcOver = 2.4;
+            }
+        }
+        if (agcOver > 0)
+        {
+            agcOver -= dt;
+            agcTension = Clamp01(agcOver / 2.4);
+            agcPhase -= dt * 13.5; // flyback reverse spin
+        }
+        else
+        {
+            double rate = 2.8 + 4.4 * agcTension;
+            agcPhase += dt * rate;
+            agcTension = Math.Max(0.20, agcTension - dt * 0.08);
+        }
+    }
+    static double AgCTickAngle(double phase)
+    {
+        double fl = Math.Floor(phase), fr = phase - fl;
+        // crisp mechanical escapement snap: 22% rapid jump + 78% locked stop-motion hold
+        double snap = Clamp01(fr / 0.22);
+        snap = snap * snap * (3.0 - 2.0 * snap);
+        return (fl + snap) * (Math.PI / 6.0);
+    }
+    static void AgCKey(int k, double t, List<double[]> p, double[] c)
+    {
+        double x = TX[k], y = Row[k];
+        c[0] = p[0][0]; c[1] = p[0][1]; c[2] = p[0][2];
+
+        bool over = agcOver > 0;
+        double baseA = over ? (agcPhase * 0.55) : AgCTickAngle(agcPhase);
+
+        int bestG = -1; double bestEdgeDist = 999; double bestR = 999; double bestA = 0;
+        for (int g = 0; g < 4; g++)
+        {
+            double dx = x - AgCGX[g], dy = (y - AgCGY[g]) * 1.12;
+            double r = Math.Sqrt(dx * dx + dy * dy);
+            double rad = AgCGR[g];
+            if (r > rad + 0.32) continue;
+            // prefer the gear whose solid body/rim actually owns this key
+            double ed = r / rad;
+            if (ed < bestEdgeDist)
+            {
+                bestEdgeDist = ed; bestG = g; bestR = r;
+                bestA = Math.Atan2(dy, dx) - baseA * AgCGS[g] + g * 0.45;
+            }
+        }
+        if (bestG >= 0)
+        {
+            double rad = AgCGR[bestG];
+            double rn = bestR / rad;
+            double teeth = Math.Cos(AgCGT[bestG] * bestA);
+            double spokes = Math.Cos((bestG == 2 ? 3.0 : 6.0) * bestA);
+            bool isPivot = rn < (bestG == 2 ? 0.34 : 0.22);
+            // giant off-screen gears get thick architectural rims + huge unmistakable teeth + radial spokes
+            double rimIn = bestG == 2 ? 0.48 : 0.60;
+            double rimOut = bestG == 2 ? 0.78 : 0.82;
+            bool isRim = rn >= rimIn && rn <= rimOut;
+            bool isTooth = rn > (rimOut - 0.04) && rn <= 1.04 && teeth > 0.02;
+            bool isSpoke = rn >= (bestG == 2 ? 0.30 : 0.22) && rn < (rimIn + 0.04) && spokes > 0.32;
+            if (isPivot)
+            {
+                double[] jc = over ? p[1] : p[4];
+                c[0] = jc[0]; c[1] = jc[1]; c[2] = jc[2];
+            }
+            else if (isTooth || isRim || isSpoke)
+            {
+                int cs = over ? (1 + ((bestG + 1) % 3)) : AgCGC[bestG];
+                double[] gc = p[cs];
+                double br = isTooth ? 1.0 : (isRim ? 0.92 : 0.80);
+                Mix(c, gc, br, c);
+                double delay = Math.Abs(bestG - agcTorqueG) * 0.075;
+                double ta = t - agcTorqueT - delay;
+                if (ta >= 0 && ta < 0.22) Mix(c, p[4], Clamp01(1.0 - ta / 0.22) * 0.85, c);
+            }
+        }
+
+        double sp = Math.Exp(-9.0 * (t - agcSpark[k]));
+        if (sp > 0.03) Mix(c, p[4], Clamp01(sp), c);
+    }
+
+    // ---------------------------------------------------------------- tetris (霓虹方块):
+    // cols = bg, c1, c2, c3, c4, c5, c6 (7 colours)
+    // Real horizontal-gravity 16-deep x 6-wide Neon Tetris! Classic 4-key tetrominoes spawn on the right
+    // and step crisply leftward (discrete pixel grid, zero smooth waves!) to interlock against the left wall.
+    // Full vertical columns flash solid molten gold and explode clear. Key presses hard-drop the active
+    // piece immediately; Space blasts the leftmost stacked column in a golden flash!
+    static int[,] agtBoard = new int[16, 6]; // 0 = empty, 1..6 = piece colour index
+    static int agtType = 0, agtRot = 0, agtCol = 13, agtRow = 2, agtColor = 1;
+    static int agtClearCol = -1, agtSeq = 0;
+    static double agtClearT = -9, agtT = -1, agtNextStep = 0;
+    static readonly int[,,] AgTShapes = {
+        { {0,0},{1,0},{2,0},{3,0} },     // I
+        { {0,0},{1,0},{0,1},{1,1} },     // O
+        { {0,0},{1,0},{2,0},{1,1} },     // T
+        { {0,0},{1,0},{2,0},{0,1} },     // L
+        { {0,0},{1,0},{2,0},{2,1} },     // J
+        { {1,0},{2,0},{0,1},{1,1} },     // S
+        { {0,0},{1,0},{1,1},{2,1} }      // Z
+    };
+    static void AgTPieceCell(int type, int rot, int idx, out int ox, out int oy)
+    {
+        int x = AgTShapes[type, idx, 0], y = AgTShapes[type, idx, 1];
+        for (int r = 0; r < (rot & 3); r++) { int nx = -y; int ny = x; x = nx; y = ny; }
+        ox = x; oy = y;
+    }
+    static bool AgTFits(int type, int rot, int cx, int cy)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            int ox, oy; AgTPieceCell(type, rot, i, out ox, out oy);
+            int gx = cx + ox, gy = cy + oy;
+            if (gx < 0 || gy < 0 || gy >= 6) return false;
+            if (gx < 16 && agtBoard[gx, gy] != 0) return false;
+        }
+        return true;
+    }
+    static void AgTSpawn()
+    {
+        agtType = TxI(TxRnd() * 7) % 7;
+        agtColor = 1 + (TxI(TxRnd() * 6) % 6);
+        int bestRot = 0, bestRow = 2, bestScore = -9999;
+        for (int rot = 0; rot < 4; rot++)
+        {
+            for (int ry = 0; ry < 6; ry++)
+            {
+                if (!AgTFits(agtType, rot, 14, ry)) continue;
+                int lx = 14;
+                while (AgTFits(agtType, rot, lx - 1, ry)) lx--;
+                int score = -lx * 10;
+                for (int i = 0; i < 4; i++)
+                {
+                    int ox, oy; AgTPieceCell(agtType, rot, i, out ox, out oy);
+                    int gx = lx + ox, gy = ry + oy;
+                    if (gx == 0 || (gx > 0 && gx < 16 && agtBoard[gx - 1, gy] != 0)) score += 6;
+                }
+                score += TxI(TxRnd() * 5);
+                if (score > bestScore) { bestScore = score; bestRot = rot; bestRow = ry; }
+            }
+        }
+        agtRot = bestRot; agtRow = bestRow; agtCol = 14;
+        if (!AgTFits(agtType, agtRot, agtCol, agtRow))
+        {
+            for (int x = 0; x < 16; x++) for (int y = 0; y < 6; y++) agtBoard[x, y] = 0;
+            agtClearCol = 2; agtClearT = agtT;
+        }
+    }
+    static void AgTLock(double t)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            int ox, oy; AgTPieceCell(agtType, agtRot, i, out ox, out oy);
+            int gx = agtCol + ox, gy = agtRow + oy;
+            if (gx >= 0 && gx < 16 && gy >= 0 && gy < 6) agtBoard[gx, gy] = agtColor;
+        }
+        for (int x = 0; x < 14; x++)
+        {
+            int cnt = 0;
+            for (int y = 0; y < 6; y++) if (agtBoard[x, y] != 0) cnt++;
+            if (cnt >= 5)
+            {
+                agtClearCol = x; agtClearT = t;
+                for (int sx = x; sx < 15; sx++) for (int y = 0; y < 6; y++) agtBoard[sx, y] = agtBoard[sx + 1, y];
+                for (int y = 0; y < 6; y++) agtBoard[15, y] = 0;
+                break;
+            }
+        }
+        AgTSpawn();
+    }
+    static void AgTUpdate(double t)
+    {
+        AzKeyRate.Level();
+        if (!txInit) TxSetup();
+        if (agtT < 0 || t < agtT - 1 || t > agtT + 1)
+        {
+            agtT = t; agtSeq = HitSeq; agtClearCol = -1; agtClearT = t - 9;
+            for (int x = 0; x < 16; x++) for (int y = 0; y < 6; y++) agtBoard[x, y] = 0;
+            int[] seedC = { 1, 2, 3, 4, 5, 6 };
+            for (int x = 0; x < 5; x++)
+                for (int y = 0; y < 6; y++)
+                    if ((x + y) % 5 != 0) agtBoard[x, y] = seedC[(x * 2 + y / 2) % 6];
+            AgTSpawn(); agtCol = 10;
+            agtNextStep = t + 0.12;
+        }
+        agtT = t;
+        if (HitSeq - agtSeq > 4) agtSeq = HitSeq - 4;
+        while (agtSeq < HitSeq)
+        {
+            int k = HitKey[agtSeq % 64]; agtSeq = agtSeq + 1;
+            if (k == SPACE)
+            {
+                agtClearCol = 0; agtClearT = t;
+                for (int sx = 0; sx < 15; sx++) for (int y = 0; y < 6; y++) agtBoard[sx, y] = agtBoard[sx + 1, y];
+                for (int y = 0; y < 6; y++) agtBoard[15, y] = 0;
+            }
+            else
+            {
+                while (AgTFits(agtType, agtRot, agtCol - 1, agtRow)) agtCol--;
+                AgTLock(t);
+                agtNextStep = t + 0.13;
+            }
+        }
+        int guard = 0;
+        while (t >= agtNextStep && guard++ < 8)
+        {
+            agtNextStep += 0.12;
+            if (AgTFits(agtType, agtRot, agtCol - 1, agtRow)) agtCol--;
+            else AgTLock(t);
+        }
+    }
+    static void AgTKey(int k, double t, List<double[]> p, double[] c)
+    {
+        int gx = Math.Max(0, Math.Min(15, (int)Math.Floor(TX[k])));
+        int gy = Row[k];
+        int val = agtBoard[gx, gy];
+        for (int i = 0; i < 4; i++)
+        {
+            int ox, oy; AgTPieceCell(agtType, agtRot, i, out ox, out oy);
+            if (agtCol + ox == gx && agtRow + oy == gy) { val = agtColor; break; }
+        }
+        if (val > 0)
+        {
+            double[] pc = p[1 + ((val - 1) % (p.Count - 1))];
+            c[0] = pc[0]; c[1] = pc[1]; c[2] = pc[2];
+        }
+        else { c[0] = p[0][0]; c[1] = p[0][1]; c[2] = p[0][2]; }
+        double ca = t - agtClearT;
+        if (agtClearCol >= 0 && ca >= 0 && ca < 0.36 && Math.Abs(gx - agtClearCol) <= 1)
+        {
+            double fl = Clamp01(1.0 - ca / 0.36);
+            Mix(c, p[2], fl, c);
+        }
+    }
+
     public static void Boost(byte[] rgb)
     {
         for (int k = 0; k < N; k++)
@@ -1488,6 +1776,14 @@ public static class AzFx
                     if (k == 0) JadeUpdate(t);
                     if (cols.Count >= 2) JadeKey(x, y, cols, c);
                     else Mix(c0, c1, 0, c);
+                    break;
+                case "clockwork":
+                    if (k == 0) AgCUpdate(t);
+                    if (cols.Count >= 5) AgCKey(k, t, cols, c); else Mix(c0, c1, 0, c);
+                    break;
+                case "tetris":
+                    if (k == 0) AgTUpdate(t);
+                    if (cols.Count >= 7) AgTKey(k, t, cols, c); else Mix(c0, c1, 0, c);
                     break;
                 case "galaxy":
                 {   // background c0, slow shimmer band of c1, twinkling stars of c2
