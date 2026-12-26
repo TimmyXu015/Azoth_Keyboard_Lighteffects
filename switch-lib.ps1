@@ -9,6 +9,12 @@ function Test-ScreenUpload {
     finally { $m.Dispose() }
 }
 
+# True once the running worker really shows this design. The worker writes the name after it has switched; that switch.txt is gone only
+# means that somebody picked it up.
+function Test-Switched([string]$dir, [string]$name) {
+    try { return ([IO.File]::ReadAllText((Join-Path $dir "anim.current")).Trim() -eq $name) } catch { return $false }
+}
+
 # Hands an animated design to the animation worker that is already running (it fades over at once). Returns $false when that is
 # not possible (nothing running, another kind of design, engine sources changed): then the design must be started the long way.
 function Switch-Live([string]$dir, $j) {
@@ -25,9 +31,11 @@ function Switch-Live([string]$dir, $j) {
         if ($proc.StartTime.ToUniversalTime() -lt $built) { return $false }      # it runs an older engine
         $inv = [Globalization.CultureInfo]::InvariantCulture
         $speed = if ($j.speed) { ([double]$j.speed).ToString($inv) } else { "1" }
-        $lines = @("name=" + $j.name, "speed=" + $speed, "bright=" + $(if ($j.brightness) { [int]$j.brightness } else { 100 }),
-            "boost=" + $(if ($null -ne $j.boost -and $j.boost -eq $false) { 0 } else { 1 }), "fps=" + $(if ($j.fps) { [int]$j.fps } else { 30 }),
-            "colors=" + ($j.colors -join ","), "effect=" + $j.effect)
+        $bright = if ($j.brightness) { [int]$j.brightness } else { 100 }
+        $boost = if ($null -ne $j.boost -and $j.boost -eq $false) { 0 } else { 1 }
+        $fps = if ($j.fps) { [int]$j.fps } else { 30 }
+        # one finished string per element: in PowerShell a comma binds tighter than +
+        $lines = @("name=$($j.name)", "speed=$speed", "bright=$bright", "boost=$boost", "fps=$fps", "colors=$($j.colors -join ',')", "effect=$($j.effect)")
         $tmp = Join-Path $dir "switch.tmp"; $dst = Join-Path $dir "switch.txt"
         [IO.File]::WriteAllLines($tmp, [string[]]$lines)
         if ([IO.File]::Exists($dst)) { [IO.File]::Delete($dst) }

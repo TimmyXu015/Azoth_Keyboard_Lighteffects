@@ -69,7 +69,7 @@ function Apply($path) {
     $j = Read-Json $path
     Set-Content -Path $lastFile -Value $path -Encoding UTF8
     # a running animation takes the new design over at once; if it has not done so shortly, start it the long way
-    if (Switch-Live $here $j) { $script:pendingPath = $path; $script:pendingTimer.Stop(); $script:pendingTimer.Start() }
+    if (Switch-Live $here $j) { $script:pendingPath = $path; $script:pendingName = [string]$j.name; $script:pendingTimer.Stop(); $script:pendingTimer.Start() }
     else { Run-Azfx "-Design `"$path`"" }
     $script:tray.ShowBalloonTip(1500, "夜魔 EX", "切换到：" + $j.name, [System.Windows.Forms.ToolTipIcon]::None)
 }
@@ -470,7 +470,11 @@ $script:pendingTimer.Interval = 1500
 $script:pendingTimer.Add_Tick({
     $script:pendingTimer.Stop()
     $sw = Join-Path $here "switch.txt"
-    if ([IO.File]::Exists($sw)) { try { [IO.File]::Delete($sw) } catch {}; Run-Azfx "-Design `"$($script:pendingPath)`"" }     # the running effect did not react
+    if (-not (Test-Switched $here $script:pendingName)) {              # the running effect did not take it: start it the long way
+        try { [IO.File]::Delete($sw) } catch {}
+        Add-Content -Path $logFile -Value ("{0:s} live switch not taken: {1}" -f (Get-Date), $script:pendingName) -Encoding UTF8
+        Run-Azfx "-Design `"$($script:pendingPath)`""
+    }
 })
 $script:oledTimer = New-Object System.Windows.Forms.Timer
 $script:oledTimer.Interval = 1500

@@ -208,8 +208,9 @@ Set-Content -Path (Join-Path $here "last-design.txt") -Value (Resolve-Path -Lite
 # an animation is already running: hand it the new design instead of restarting it
 if ($Seconds -le 0 -and (Switch-Live $here $j)) {
     $sw = Join-Path $here "switch.txt"
-    for ($i = 0; $i -lt 20 -and (Test-Path $sw); $i++) { Start-Sleep -Milliseconds 100 }
-    if (-not (Test-Path $sw)) { Log "switched live to '$($j.name)'"; return }
+    for ($i = 0; $i -lt 20 -and ((Test-Path $sw) -or -not (Test-Switched $here $j.name)); $i++) { Start-Sleep -Milliseconds 100 }
+    if (Test-Switched $here $j.name) { Log "switched live to '$($j.name)'"; return }
+    Log "live switch to '$($j.name)' was not taken, restarting" | Out-Null
     Remove-Item -ErrorAction SilentlyContinue $sw
 }
 Stop-Anim
