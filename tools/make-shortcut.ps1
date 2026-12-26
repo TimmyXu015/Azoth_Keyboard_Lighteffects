@@ -1,5 +1,5 @@
 ﻿# Creates the desktop shortcut for the lighting tray
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$here = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)   # the project folder
 $ws = New-Object -ComObject WScript.Shell
 $desk = [Environment]::GetFolderPath("Desktop")
 $tmp = Join-Path $desk "AzothExTray.lnk"

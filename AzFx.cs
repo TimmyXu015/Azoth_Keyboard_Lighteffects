@@ -2809,6 +2809,36 @@ public static class AzDirector
         catch { return null; }
     }
 
+    // Live switching: the tray (or azfx.ps1) drops switch.txt and the running worker fades to that design within a moment, instead of
+    // two new PowerShell processes being started. One "key=value" per line; see switch-lib.ps1. anim.live = pid of a worker that can do it.
+    static AzScene ReadSwitch(string file, ref int frameMs)
+    {
+        string[] lines;
+        try { lines = File.ReadAllLines(file); } catch { return null; }          // still being written: next round
+        try { File.Delete(file); } catch { }
+        var s = new AzScene(); bool ok = false;
+        foreach (var line in lines)
+        {
+            int e = line.IndexOf('='); if (e <= 0) continue;
+            string k = line.Substring(0, e), v = line.Substring(e + 1);
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            try
+            {
+                if (k == "name") s.Name = v;
+                else if (k == "effect") { s.Effect = v; ok = v.Length > 0; }
+                else if (k == "speed") s.Speed = double.Parse(v, inv);
+                else if (k == "bright") s.Bright = int.Parse(v, inv);
+                else if (k == "boost") s.Boost = v != "0";
+                else if (k == "fps") frameMs = 1000 / Math.Max(1, int.Parse(v, inv));
+                else if (k == "colors")
+                    foreach (var h in v.Split(','))
+                        s.Cols.Add(new double[] { Convert.ToInt32(h.Substring(1, 2), 16), Convert.ToInt32(h.Substring(3, 2), 16), Convert.ToInt32(h.Substring(5, 2), 16) });
+            }
+            catch { return null; }
+        }
+        return ok && s.Cols.Count > 0 ? s : null;
+    }
+
     public static double RotateSec = 90;
     public static string Run(List<AzScene> scenes, int fps, string stopFile, string stateFile)
     {
@@ -2821,9 +2851,16 @@ public static class AzDirector
         int cur = 0, prev = 0; double fadeStart = -10; double nextCheck = 0; long frames = 0; int fails = 0, reconnects = 0;
         int frameMs = 1000 / Math.Max(1, fps); string lastFg = null;
         double flashAt = -100; int flashes = 0;
-        string trigger = stopFile == null ? null : Path.Combine(Path.GetDirectoryName(stopFile), "flash.trigger");
+        string dir = stopFile == null ? null : Path.GetDirectoryName(stopFile);
+        string trigger = dir == null ? null : Path.Combine(dir, "flash.trigger");
+        string switchFile = dir != null && scenes.Count == 1 && scenes[0].Match.Length == 0 && scenes[0].StaticRgb == null ? Path.Combine(dir, "switch.txt") : null;
+        string liveFile = switchFile == null ? null : Path.Combine(dir, "anim.live"); double nextSwitch = 0;
         try
         {
+            if (switchFile != null)
+            {
+                try { File.Delete(switchFile); File.WriteAllText(liveFile, Process.GetCurrentProcess().Id.ToString()); } catch { }
+            }
             while (true)
             {
                 double now = sw.Elapsed.TotalSeconds;
@@ -2844,6 +2881,18 @@ public static class AzDirector
                     }
                     if (stopFile != null && File.Exists(stopFile)) break;
                     if (trigger != null && File.Exists(trigger)) { try { File.Delete(trigger); } catch { } flashReq = true; }
+                }
+                if (switchFile != null && now >= nextSwitch)
+                {
+                    nextSwitch = now + 0.05;
+                    var next = File.Exists(switchFile) ? ReadSwitch(switchFile, ref frameMs) : null;
+                    if (next != null)
+                    {
+                        var old = scenes[cur];
+                        scenes.Clear(); scenes.Add(next); scenes.Add(old);
+                        pool.Clear(); pool.Add(0); cur = 0; prev = 1; fadeStart = now - 0.3; lastFg = null; nextCheck = now;
+                        try { File.WriteAllText(Path.Combine(dir, "anim.current"), next.Name, System.Text.Encoding.UTF8); } catch { }
+                    }
                 }
                 if (flashReq) { flashReq = false; flashAt = now; flashes++; }
                 if (d == null)
@@ -2876,7 +2925,11 @@ public static class AzDirector
                 Thread.Sleep(Math.Max(1, wait));
             }
         }
-        finally { if (d != null) d.Dispose(); }
+        finally
+        {
+            if (d != null) d.Dispose();
+            if (liveFile != null) try { File.Delete(liveFile); } catch { }
+        }
         return string.Format("frames={0} secs={1:F1} reconnects={2} flashes={3}", frames, sw.Elapsed.TotalSeconds, reconnects, flashes);
     }
 

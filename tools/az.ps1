@@ -3,7 +3,7 @@
 #   az.ps1 -Cmd "00 12 00;00 12 01"     send packets (hex, first byte = report id) and print replies
 param([switch]$List, [string]$Cmd, [string]$CmdFile, [int]$Timeout = 1000, [string]$Match = "vid_0b05&pid_1b3f&mi_01", [int]$Show = 24)
 $ErrorActionPreference = "Stop"
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$here = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)   # the project folder
 $dll = Join-Path $here "AzHid.dll"
 $src = Join-Path $here "AzHid.cs"
 if (-not (Test-Path $dll) -or (Get-Item $src).LastWriteTime -gt (Get-Item $dll).LastWriteTime) {

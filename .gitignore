@@ -14,6 +14,10 @@ scene.state
 last-design.txt
 flash.trigger
 oled-off.flag
+anim.live
+switch.txt
+switch.tmp
+.cache/
 audiotest.txt
 test_rainbow.txt
 thumb_sheet.png
@@ -30,6 +34,7 @@ GHelper.exe
 az-icon.ico
 
 # backups, archives, one-off helpers
+_archive/
 *.bak-*
 designs-bak/
 archive/

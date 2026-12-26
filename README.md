@@ -22,10 +22,10 @@
 
 ## 能做什么
 
-- **键盘灯效**：电脑实时算、约 30 帧/秒推到每个键。赤轮、故障星空、双层球、弹球、摆浪、双龙戏珠、心电（跟打字速度联动）、彩虹系列、官方渐变预设、万花筒 I / VI、指尖系列（墨战 / 蜂巢换色 / 一闪 / 落键谱，知道你按的是哪个键）……大部分都有多套配色（蓝紫、青绿、金黄、银白、粉、粉金……）。也能一键调用键盘固件自带的 10 种灯效。
+- **键盘灯效**：电脑实时算、约 30 帧/秒推到每个键。赤轮、故障星空、双层球、弹球、摆浪、双龙戏珠、心电（跟打字速度联动）、彩虹系列、官方渐变预设、万花筒 I / VI、精密齿轮、霓虹方块、金库重栓、苍穹地平仪、金缮、锦鲤、指尖系列（墨战 / 蜂巢换色 / 一闪 / 落键谱，知道你按的是哪个键）……大部分都有多套配色（蓝紫、青绿、金黄、银白、粉、粉金……）。也能一键调用键盘固件自带的 10 种灯效。
 - **灯塔提示**：Claude 桌面端发 Windows 通知时，键盘中央亮一下“灯塔”，叠加在当前灯效上。
 - **OLED 屏幕**：任意图片 / GIF 编码上传（实测 6.7 MB、187 帧也能存）；最近 24 个上传一键切回；动画库（`oled\library\<动画>\<变体>.gif`）；固件自带的 6 个动画秒切，且不会冲掉已上传的自定义动画。
-- **托盘切换器**：分「键盘区」和「屏幕区」，每个选项前面都有图标——灯效图标由引擎实时渲染成迷你键盘，GIF 图标是 GIF 自己的画面。屏幕上传期间自动拦住切灯效，避免两边抢通信通道。
+- **托盘切换器**：分「键盘区」和「屏幕区」，每个选项前面都有图标——灯效图标由引擎实时渲染成迷你键盘，GIF 图标是 GIF 自己的画面。屏幕上传期间自动拦住切灯效，避免两边抢通信通道。菜单只建一次，点开即出；换灯效由正在跑的动画程序直接接手，不用重启。
 - **静默模式**：全键盘熄灭 + 关屏，适合睡觉时开着电脑跑任务。
 
 ## 快速开始
@@ -38,10 +38,10 @@ powershell -ExecutionPolicy Bypass -File .\azfx.ps1 -Design designs\chilun.json 
 powershell -ExecutionPolicy Bypass -File .\azfx.ps1 -Status                       # 看状态
 powershell -ExecutionPolicy Bypass -File .\azfx.ps1 -OledImage C:\path\to\a.gif   # 传图到屏幕
 wscript .\launch-tray.vbs                                                          # 打开托盘切换器
-powershell -ExecutionPolicy Bypass -File .\make-shortcut.ps1                       # 桌面快捷方式（可选）
+powershell -ExecutionPolicy Bypass -File .\tools\make-shortcut.ps1                     # 桌面快捷方式（可选）
 ```
 
-想用官方动画做动画库：官方屏幕动画原图可以在 Gear Link 网页版夜魔 EX 设备页里找到（184×97 GIF）。自己下载后按 `setup-library.ps1` 里的结构放进 `oled\library\`。本仓库不分发这些素材。
+想用官方动画做动画库：官方屏幕动画原图可以在 Gear Link 网页版夜魔 EX 设备页里找到（184×97 GIF）。自己下载后按 `tools\setup-library.ps1` 里的结构放进 `oled\library\`。本仓库不分发这些素材。
 
 ## 文件
 
@@ -53,12 +53,11 @@ powershell -ExecutionPolicy Bypass -File .\make-shortcut.ps1                    
 | `tray.ps1` / `launch-tray.vbs` | 托盘菜单 / 无窗口启动器 |
 | `designs\*.json` | 灯效方案（见下） |
 | `notif-watch.ps1` | 监听 Windows 通知，看到 Claude 的就触发灯塔（只看通知来源，不读内容） |
+| `switch-lib.ps1` | 托盘和 `azfx.ps1` 共用：查询是否正在传屏幕；把新灯效直接交给正在跑的动画程序（写 `switch.txt`） |
 | `recent-lib.ps1` | 「最近上传」记录的读写 |
 | `restore-onboard.ps1` / `handback.ps1` | 切回板载灯效 / 交还给官方软件 |
-| `setup-library.ps1` | 用下载好的官方 GIF 搭动画库 |
-| `test-thumbs.ps1` | 把托盘所有图标渲染成一张总览图，检查图标用 |
-| `az.ps1` | 底层调试：发原始 HID 命令 |
-| `*-diag.ps1` / `toast-test.ps1` / `notif-times.ps1` | 通知相关的诊断脚本 |
+| `tools\` | 不常用的脚本：`setup-library`（用下载好的官方 GIF 搭动画库）、`test-thumbs`（把托盘所有图标渲染成总览图）、`make-shortcut` / `set-icon`（桌面快捷方式）、`az`（发原始 HID 命令，底层调试）、`notif-*` / `toast-*`（通知诊断） |
+| `_archive\` | 旧备份和一次性文件，只在本机，不进 git |
 
 运行时会生成日志、状态文件、`AzLight.dll`、`oled\` 缓存等，都在 `.gitignore` 里。个人设置放 `local-config.json`（不进 git），目前只有一项：`{ "benchUrl": "…" }`，托盘里「打开手机灯效台」用。
 

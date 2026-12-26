@@ -1,5 +1,5 @@
 ﻿# Point the desktop shortcut of the tray at az-icon.ico (WScript.Shell cannot open the Chinese-named .lnk directly)
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$here = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)   # the project folder
 $ico = Join-Path $here "az-icon.ico"
 $desk = [Environment]::GetFolderPath("Desktop")
 $lnk = Join-Path $desk "夜魔EX灯效切换器.lnk"

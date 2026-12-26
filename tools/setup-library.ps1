@@ -1,5 +1,5 @@
 ﻿# builds oled\library\<animation>\<variant>.gif from the downloaded Gear Link originals and our recolours
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$here = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)   # the project folder
 $src = Join-Path $here "oled\gearlink"
 $lib = Join-Path $here "oled\library"
 $map = [ordered]@{

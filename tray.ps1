@@ -1,16 +1,23 @@
 ﻿# 夜魔 EX 灯效切换器 — tray icon menu for switching lighting designs.
-# Launch with launch-tray.vbs (no console window).
+# Launch with launch-tray.vbs (no console window).   tray.ps1 -SelfTest builds the menu without showing it and prints timings.
+#
+# How it stays quick: the menu is built once and kept. Opening it only refreshes ticks and titles. Files are looked at every few
+# seconds while the menu is closed, and only then is it rebuilt. Icons are made one at a time in idle moments and kept in .cache.
+param([switch]$SelfTest)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $logFile = Join-Path $here "tray.log"
 trap { Add-Content -Path $logFile -Value ("{0:s} ERROR {1}" -f (Get-Date), $_); continue }
 
 # single instance
-$mutex = New-Object System.Threading.Mutex($false, "AzothExLightTray")
-if (-not $mutex.WaitOne(0)) { return }
+if (-not $SelfTest) {
+    $mutex = New-Object System.Threading.Mutex($false, "AzothExLightTray")
+    if (-not $mutex.WaitOne(0)) { return }
+}
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 . (Join-Path $here "recent-lib.ps1")
+. (Join-Path $here "switch-lib.ps1")
 # any error inside a menu handler goes to tray.log instead of the .NET crash dialog
 [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException)
 [System.Windows.Forms.Application]::add_ThreadException({ param($s, $e) Add-Content -Path $logFile -Value ("{0:s} HANDLER ERROR {1}" -f (Get-Date), $e.Exception.Message) -Encoding UTF8 })
@@ -31,7 +38,7 @@ function Run-Azfx([string]$argText, [bool]$wait = $false) {
         -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$azfx`" $argText"
     if ($wait) { $p.WaitForExit(20000) | Out-Null }
 }
-function Read-Json($path) { return (Get-Content -Raw -Encoding UTF8 $path | ConvertFrom-Json) }
+function Read-Json($path) { return ([IO.File]::ReadAllText($path) | ConvertFrom-Json) }
 function Current-Name {
     $f = Join-Path $here "anim.current"; $pf = Join-Path $here "anim.pid"
     if ((Test-Path $pf) -and (Get-Process -Id (Get-Content $pf | Select-Object -First 1) -ErrorAction SilentlyContinue)) {
@@ -56,17 +63,19 @@ function Screen-Cmd([string]$argText, [string]$label) {
     $script:screenNow = $label
     Run-Azfx $argText
 }
+function Uploading { return (($script:oledProc -and -not $script:oledProc.HasExited) -or (Test-ScreenUpload)) }
 function Apply($path) {
-    if ($script:oledProc -and -not $script:oledProc.HasExited) { $script:tray.ShowBalloonTip(2000, "夜魔 EX", "屏幕正在上传：" + $script:oledLabel + "。传完再切灯效，避免撞车", [System.Windows.Forms.ToolTipIcon]::None); return }
+    if (Uploading) { $script:tray.ShowBalloonTip(2000, "夜魔 EX", "屏幕正在上传：" + $script:oledLabel + "。传完再切灯效，避免撞车", [System.Windows.Forms.ToolTipIcon]::None); return }
+    $j = Read-Json $path
     Set-Content -Path $lastFile -Value $path -Encoding UTF8
-    Run-Azfx "-Design `"$path`""
-    $script:tray.ShowBalloonTip(1500, "夜魔 EX", "切换到：" + (Read-Json $path).name, [System.Windows.Forms.ToolTipIcon]::None)
+    # a running animation takes the new design over at once; if it has not done so shortly, start it the long way
+    if (Switch-Live $here $j) { $script:pendingPath = $path; $script:pendingTimer.Stop(); $script:pendingTimer.Start() }
+    else { Run-Azfx "-Design `"$path`"" }
+    $script:tray.ShowBalloonTip(1500, "夜魔 EX", "切换到：" + $j.name, [System.Windows.Forms.ToolTipIcon]::None)
 }
 
-
 # ---------- menu thumbnails: every lighting effect shows a tiny keyboard frame rendered by the real engine,
-# every screen GIF shows a frame of itself. Cached by path + modified time.
-$script:thumbs = @{}
+# every screen GIF shows a frame of itself. These functions only draw; the cache is further down.
 $script:TW = 48; $script:TH = 24
 function Thumb-Size { New-Object System.Drawing.Size($script:TW, $script:TH) }
 function Init-Engine {
@@ -84,7 +93,6 @@ function Init-Engine {
         $script:kNames = $script:engType.GetField("Names").GetValue($null)
         $script:kX = $script:engType.GetField("X").GetValue($null)
         $script:kRow = $script:engType.GetField("Row").GetValue($null)
-        $script:thumbs = @{}
     } catch { $script:engRender = $null; Add-Content -Path $logFile -Value ("{0:s} thumb engine load failed: {1}" -f (Get-Date), $_.Exception.Message) }
 }
 function Key-Width([string]$n) {
@@ -114,8 +122,6 @@ function Draw-Keys([byte[]]$rgb) {
 }
 function Design-Thumb($j, [string]$path) {
     try {
-        $key = "d|" + $path + "|" + (Get-Item $path).LastWriteTimeUtc.Ticks
-        if ($script:thumbs.ContainsKey($key)) { return $script:thumbs[$key] }
         Init-Engine
         if (-not $script:kNames) { return $null }
         $n = $script:kNames.Length; $acc = [byte[]]::new($n * 3)
@@ -149,14 +155,12 @@ function Design-Thumb($j, [string]$path) {
             for ($i = 0; $i -lt $n; $i++) { $q = $i % 4; $c = @(@(255,0,0), @(255,180,0), @(0,200,255), @(140,0,255))[$q]; $acc[$i*3] = [byte]$c[0]; $acc[$i*3+1] = [byte]$c[1]; $acc[$i*3+2] = [byte]$c[2] }
         }   # silent stays dark
         $bmp = Draw-Keys $acc
-        $script:thumbs[$key] = $bmp; return $bmp
+        return $bmp
     } catch { Add-Content -Path $logFile -Value ("{0:s} thumb failed {1}: {2}" -f (Get-Date), $path, $_.Exception.Message); return $null }
 }
 function Gif-Thumb([string]$path) {
     try {
         if (-not $path -or -not (Test-Path $path)) { return $null }
-        $key = "g|" + $path + "|" + (Get-Item $path).LastWriteTimeUtc.Ticks
-        if ($script:thumbs.ContainsKey($key)) { return $script:thumbs[$key] }
         $bytes = [IO.File]::ReadAllBytes($path); $ms = New-Object IO.MemoryStream(,$bytes)
         $img = [System.Drawing.Image]::FromStream($ms)
         try { $fd = New-Object System.Drawing.Imaging.FrameDimension($img.FrameDimensionsList[0]); $cnt = $img.GetFrameCount($fd); if ($cnt -gt 1) { [void]$img.SelectActiveFrame($fd, [int][Math]::Floor($cnt * 0.45)) } } catch {}
@@ -166,7 +170,7 @@ function Gif-Thumb([string]$path) {
         $w = $script:TW; $h = [int][Math]::Round($w * $img.Height / [double]$img.Width); if ($h -gt $script:TH) { $h = $script:TH; $w = [int][Math]::Round($h * $img.Width / [double]$img.Height) }
         $g.DrawImage($img, [int](($script:TW - $w) / 2), [int](($script:TH - $h) / 2), $w, $h)
         $g.Dispose(); $img.Dispose(); $ms.Dispose()
-        $script:thumbs[$key] = $bmp; return $bmp
+        return $bmp
     } catch { Add-Content -Path $logFile -Value ("{0:s} gif thumb failed {1}: {2}" -f (Get-Date), $path, $_.Exception.Message); return $null }
 }
 function Preset-Gif([string]$name) {
@@ -182,6 +186,50 @@ function Fix-Scaling($items) {
             $it.DropDown.ImageScalingSize = (Thumb-Size); Fix-Scaling $it.DropDownItems
         }
     }
+}
+
+# ---------- thumbnail cache: memory, then .cache\thumbs, else drawn later, one per idle tick
+$script:cacheDir = Join-Path $here ".cache\thumbs"
+[void][IO.Directory]::CreateDirectory($script:cacheDir)
+$script:mem = @{}                                                   # key -> bitmap
+$script:want = @{}                                                  # key -> menu items waiting for (or showing) this picture
+$script:todo = New-Object System.Collections.Queue
+$script:queued = @{}
+$script:md5 = [Security.Cryptography.MD5]::Create()
+function Thumb-File([string]$key) { return (Join-Path $script:cacheDir ([BitConverter]::ToString($script:md5.ComputeHash([Text.Encoding]::UTF8.GetBytes($key))).Replace("-", "") + ".png")) }
+function Set-Thumb($item, [string]$kind, [string]$path, [long]$ticks, $j) {
+    # gives the item its picture now if there is one, and queues it for drawing if there is none or the engine is newer
+    if (-not $path) { return }
+    $key = "3|$kind|$path|$ticks"
+    if (-not $script:want.ContainsKey($key)) { $script:want[$key] = New-Object System.Collections.ArrayList }
+    [void]$script:want[$key].Add($item)
+    $stale = $false
+    if (-not $script:mem.ContainsKey($key)) {
+        $f = Thumb-File $key
+        if ([IO.File]::Exists($f)) {
+            try {
+                $ms = New-Object IO.MemoryStream(,[IO.File]::ReadAllBytes($f)); $tmp = [System.Drawing.Image]::FromStream($ms)
+                $script:mem[$key] = New-Object System.Drawing.Bitmap $tmp; $tmp.Dispose(); $ms.Dispose()
+                $stale = ($kind -eq "d" -and $j.type -eq "animated" -and [IO.File]::GetLastWriteTimeUtc($f) -lt $script:dllTime)
+            } catch {}
+        }
+    }
+    if ($script:mem.ContainsKey($key)) { $item.Image = $script:mem[$key] }
+    if ((-not $script:mem.ContainsKey($key) -or $stale) -and -not $script:queued.ContainsKey($key)) {
+        $script:queued[$key] = $true; $script:todo.Enqueue(@($key, $kind, $path, $j))
+    }
+}
+function Draw-Next {
+    # one picture; returns $false when nothing is left
+    if ($script:todo.Count -eq 0) { return $false }
+    $q = $script:todo.Dequeue(); $key = $q[0]; $script:queued.Remove($key)
+    $bmp = if ($q[1] -eq "d") { Design-Thumb $q[3] $q[2] } else { Gif-Thumb $q[2] }
+    if ($bmp) {
+        $script:mem[$key] = $bmp
+        try { $bmp.Save((Thumb-File $key), [System.Drawing.Imaging.ImageFormat]::Png) } catch {}
+        if ($script:want.ContainsKey($key)) { foreach ($it in $script:want[$key]) { if (-not $it.IsDisposed) { $it.Image = $bmp } } }
+    }
+    return $true
 }
 
 # icon: small red ring on dark, drawn at runtime
@@ -202,66 +250,80 @@ $tray.ContextMenuStrip = $menu
 $order = @("showcase.json","inkwar-redblue.json","inkwar-pinkgold.json","inkwar-purpleyellow.json","inkwar-orangeteal.json","hive-pinkgold.json","hive-redgold.json","hive-glacier.json","hive-lime.json","slash-red.json","slash-gold.json","slash-pink.json","slash-green.json","slash-white.json","score-pinkcyan.json","score-redgold.json","score-pinkgold.json","score-aurora.json","chilun.json","orb.json","balls.json","glitch-cyan.json","glitch-gold.json","glitch-purple.json","glitch-red.json","pendulum.json","dragons.json","dragons_gold.json","ecg.json","ecg_green.json","rainbow-wave.json","rainbow-diag.json","rainbow-ring.json","rainbow-spin.json","rainbow-cycle.json","hw-static.json","hw-breathing.json","hw-colorcycle.json","hw-wave.json","hw-ripple.json","hw-reactive.json","hw-starrynight.json","hw-quicksand.json","hw-current.json","hw-raindrop.json","smart-scenes.json","hw-gold-starry.json","silent.json")
 $groups = [ordered]@{ "scenes" = "轮播 / 场景"; "animated" = "动画"; "static" = "逐键"; "hardware" = "官方灯效（键盘自带）"; "silent" = "静默" }
 
+$script:rank = @{}; for ($i = 0; $i -lt $order.Count; $i++) { $script:rank[$order[$i]] = $i }
+$script:parsed = @{}                                                # path -> @(ticks, design); a design file is read once per change
+function Get-Designs {
+    $list = New-Object System.Collections.ArrayList
+    foreach ($f in (New-Object IO.DirectoryInfo $designDir).GetFiles("*.json")) {
+        if ($f.Name -like "test-*" -or $f.Name -eq "queue.json") { continue }
+        $t = $f.LastWriteTimeUtc.Ticks; $c = $script:parsed[$f.FullName]
+        if (-not $c -or $c[0] -ne $t) { try { $c = @($t, (Read-Json $f.FullName)); $script:parsed[$f.FullName] = $c } catch { continue } }
+        $rk = $script:rank[$f.Name]; if ($null -eq $rk) { $rk = 999 }
+        [void]$list.Add([pscustomobject]@{ Rank = $rk; File = $f.Name; Path = $f.FullName; Ticks = $t; J = $c[1] })
+    }
+    return @($list | Sort-Object Rank, File)
+}
+$script:libDir = Join-Path $here "oled\library"; $script:recentFile = Join-Path $here "oled\recent.json"
+function Menu-Signature {
+    # changes whenever the menu would look different apart from its ticks
+    $sb = New-Object Text.StringBuilder
+    foreach ($f in (New-Object IO.DirectoryInfo $designDir).GetFiles("*.json")) { [void]$sb.Append($f.Name).Append($f.LastWriteTimeUtc.Ticks) }
+    if ([IO.Directory]::Exists($script:libDir)) { foreach ($f in (New-Object IO.DirectoryInfo $script:libDir).GetFiles("*", [IO.SearchOption]::AllDirectories)) { [void]$sb.Append($f.FullName).Append($f.LastWriteTimeUtc.Ticks) } }
+    [void]$sb.Append([IO.File]::GetLastWriteTimeUtc($script:recentFile).Ticks).Append([IO.File]::GetLastWriteTimeUtc((Join-Path $here "AzLight.dll")).Ticks)
+    return $sb.ToString()
+}
+function New-Item2([string]$text) { return (New-Object System.Windows.Forms.ToolStripMenuItem $text) }
+$script:onDesign = { param($s, $e) Apply $s.Tag }
+$script:onRecent = { param($s, $e) $t = $s.Tag; $script:screenNow = $null
+    Start-OledJob ("-OledUpload `"" + $t.bin + "`" -OledLabel `"" + $t.label + "`" -OledSource `"" + $t.source + "`"") ([string]$t.label) }
+$script:onLibrary = { param($s, $e) $t = $s.Tag; $script:screenNow = $null
+    Start-OledJob ("-OledImage `"" + $t[0] + "`" -MaxFrames 200 -OledLabel `"" + $t[1] + "`"") ([string]$t[1]) }
+
 function Build-Menu {
-    $menu.Items.Clear()
+    $old = @($menu.Items); $menu.SuspendLayout(); $menu.Items.Clear()
+    $script:want = @{}
+    $script:dllTime = [IO.File]::GetLastWriteTimeUtc((Join-Path $here "AzLight.dll"))
+    $script:designItems = New-Object System.Collections.ArrayList   # @(item, name, parent)
+    $script:recentItems = New-Object System.Collections.ArrayList   # @(item, label)
+    $script:libItems = New-Object System.Collections.ArrayList      # @(item, label, parent)
+    $script:presetItems = New-Object System.Collections.ArrayList
     $title = $menu.Items.Add("夜魔 EX"); $title.Enabled = $false
-    $menu.Items.Add("-") | Out-Null
-    $cur = Current-Name
-    $kbMenu = New-Object System.Windows.Forms.ToolStripMenuItem ("键盘区 · 灯效" + $(if ($cur) { "（" + $cur + "）" } else { "" }))
-    $menu.Items.Add($kbMenu) | Out-Null
-    $kb = $kbMenu.DropDownItems
-    $files = Get-ChildItem $designDir -Filter *.json | Where-Object { $_.Name -notlike "test-*" -and $_.Name -ne "queue.json" }
-    $files = $files | Sort-Object @{ Expression = { $i = [Array]::IndexOf($order, $_.Name); if ($i -lt 0) { 999 } else { $i } } }, Name
+    [void]$menu.Items.Add("-")
+
+    # --- keyboard
+    $script:kbMenu = New-Item2 "键盘区 · 灯效"; [void]$menu.Items.Add($script:kbMenu); $kb = $script:kbMenu.DropDownItems
+    $designs = Get-Designs
     foreach ($gk in $groups.Keys) {
-        $items = @()
-        foreach ($f in $files) { try { $j = Read-Json $f.FullName; if ($j.type -eq $gk) {
-            $fam = if ($j.family) { [string]$j.family } else { [string]$j.name }
-            $skin = if ($j.skin) { [string]$j.skin } else { [string]$j.name }
-            $items += ,@($j.name, $f.FullName, $fam, $skin, (Design-Thumb $j $f.FullName)) } } catch {} }
-        if ($items.Count -eq 0) { continue }
-        $hdr = $kb.Add($groups[$gk]); $hdr.Enabled = $false
         # one entry per effect family; a family with several colour skins gets a submenu
         $fams = [ordered]@{}
-        foreach ($it in $items) { if (-not $fams.Contains($it[2])) { $fams[$it[2]] = New-Object System.Collections.ArrayList }; [void]$fams[$it[2]].Add($it) }
+        foreach ($d in $designs) { if ($d.J.type -eq $gk) {
+            $fam = if ($d.J.family) { [string]$d.J.family } else { [string]$d.J.name }
+            if (-not $fams.Contains($fam)) { $fams[$fam] = New-Object System.Collections.ArrayList }; [void]$fams[$fam].Add($d) } }
+        if ($fams.Count -eq 0) { continue }
+        $hdr = $kb.Add($groups[$gk]); $hdr.Enabled = $false
         foreach ($fk in $fams.Keys) {
-            $lst = $fams[$fk]
-            if ($lst.Count -eq 1) {
-                $it = $lst[0]
-                $mi = New-Object System.Windows.Forms.ToolStripMenuItem ($it[0])
-                $mi.Tag = $it[1]; $mi.Checked = ($it[0] -eq $cur); if ($it[4]) { $mi.Image = $it[4] }
-                if ($mi.Checked -and $it[4]) { $kbMenu.Image = $it[4] }
-                $mi.Add_Click({ param($s, $e) Apply $s.Tag })
-                $kb.Add($mi) | Out-Null
-            } else {
-                $parent = New-Object System.Windows.Forms.ToolStripMenuItem ($fk)
-                if ($lst[0][4]) { $parent.Image = $lst[0][4] }
-                foreach ($it in $lst) {
-                    $mi = New-Object System.Windows.Forms.ToolStripMenuItem ($it[3])
-                    $mi.Tag = $it[1]; $mi.Checked = ($it[0] -eq $cur); if ($it[4]) { $mi.Image = $it[4] }
-                    if ($mi.Checked) { $parent.Checked = $true; if ($it[4]) { $parent.Image = $it[4]; $kbMenu.Image = $it[4] } }
-                    $mi.Add_Click({ param($s, $e) Apply $s.Tag })
-                    [void]$parent.DropDownItems.Add($mi)
-                }
-                $kb.Add($parent) | Out-Null
+            $lst = $fams[$fk]; $parent = $null
+            if ($lst.Count -gt 1) { $parent = New-Item2 $fk; [void]$kb.Add($parent) }
+            foreach ($d in $lst) {
+                $mi = New-Item2 $(if ($parent -and $d.J.skin) { [string]$d.J.skin } else { [string]$d.J.name })
+                $mi.Tag = $d.Path; $mi.Add_Click($script:onDesign)
+                Set-Thumb $mi "d" $d.Path $d.Ticks $d.J
+                if ($parent) { [void]$parent.DropDownItems.Add($mi) } else { [void]$kb.Add($mi) }
+                [void]$script:designItems.Add(@($mi, [string]$d.J.name, $parent))
             }
         }
     }
     $hdrOn = $kb.Add("板载（不依赖电脑）"); $hdrOn.Enabled = $false
-    $onb = New-Object System.Windows.Forms.ToolStripMenuItem "板载"
-    $onb.Checked = ($cur -eq "")
-    $onb.Add_Click({
+    $script:onbItem = New-Item2 "板载"
+    $script:onbItem.Add_Click({
         $script:tray.ShowBalloonTip(2000, "夜魔 EX", "切回键盘板载灯效…可能会弹出一次管理员确认", [System.Windows.Forms.ToolTipIcon]::None)
         Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$(Join-Path $here 'restore-onboard.ps1')`""
     })
-    $kb.Add($onb) | Out-Null
-    $rf = Join-Path $here "oled\recent.json"
-    $recent = Read-Recent $rf          # already an array; wrapping it in @() would nest it
-    $nowShow = if ($script:screenNow) { $script:screenNow } elseif ($recent.Count -gt 0) { [string]$recent[0].label } else { "" }
-    $scMenu = New-Object System.Windows.Forms.ToolStripMenuItem ("屏幕区 · GIF" + $(if ($nowShow) { "（" + $nowShow + "）" } else { "" }))
-    $menu.Items.Add($scMenu) | Out-Null
-    $sc = $scMenu.DropDownItems
-    $busy = ($script:oledProc -and -not $script:oledProc.HasExited)
-    if ($busy) { $bi = $sc.Add("正在上传：" + $script:oledLabel + "（完成前请勿切换）"); $bi.Enabled = $false; $sc.Add("-") | Out-Null }
+    [void]$kb.Add($script:onbItem)
+
+    # --- screen
+    $script:scMenu = New-Item2 "屏幕区 · GIF"; [void]$menu.Items.Add($script:scMenu); $sc = $script:scMenu.DropDownItems
+    $script:busyItem = $sc.Add("正在上传"); $script:busyItem.Enabled = $false; $script:busyItem.Visible = $false
     $up = $sc.Add("上传图片 / GIF…")
     $up.Add_Click({
         $dlg = New-Object System.Windows.Forms.OpenFileDialog
@@ -274,79 +336,70 @@ function Build-Menu {
         $owner.Size = New-Object System.Drawing.Size(1, 1); $owner.Opacity = 0
         $owner.Show(); $owner.Activate()
         Add-Content -Path $logFile -Value ("{0:s} upload dialog opened" -f (Get-Date))
-        $res = $dlg.ShowDialog($owner)
-        $owner.Close()
+        $script:inDialog = $true; try { $res = $dlg.ShowDialog($owner) } finally { $script:inDialog = $false }
+        $owner.Close(); $owner.Dispose()
         if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
             Add-Content -Path $logFile -Value ("{0:s} upload requested: {1}" -f (Get-Date), $dlg.FileName) -Encoding UTF8
             $script:screenNow = $null
             Start-OledJob ("-OledImage `"" + $dlg.FileName + "`"") ([IO.Path]::GetFileName($dlg.FileName))
         } else { Add-Content -Path $logFile -Value ("{0:s} upload dialog cancelled" -f (Get-Date)) }
+        $dlg.Dispose()
     })
     # recently uploaded screen images (newest first)
-    $sub = New-Object System.Windows.Forms.ToolStripMenuItem ("最近上传（" + $recent.Count + "）")
-    $first = $true
-    foreach ($r in $recent) {
-        if (-not $r.bin -or -not (Test-Path $r.bin)) { continue }
-        $ri = New-Object System.Windows.Forms.ToolStripMenuItem ([string]$r.label)
-        $rt = Gif-Thumb ([string]$r.source); if ($rt) { $ri.Image = $rt; if ($first -and -not $script:screenNow) { $scMenu.Image = $rt } }
-        $ri.Checked = ($first -and -not $script:screenNow); $first = $false
-        $ri.Tag = $r
-        $ri.Add_Click({ param($s, $e) $t = $s.Tag; $script:screenNow = $null
-            Start-OledJob ("-OledUpload `"" + $t.bin + "`" -OledLabel `"" + $t.label + "`" -OledSource `"" + $t.source + "`"") ([string]$t.label) })
-        $sub.DropDownItems.Add($ri) | Out-Null
+    $recent = Read-Recent $script:recentFile                        # already an array; wrapping it in @() would nest it
+    $sub = New-Item2 ("最近上传（" + $recent.Count + "）")
+    foreach ($rc in $recent) {
+        if (-not $rc.bin -or -not [IO.File]::Exists([string]$rc.bin)) { continue }
+        $ri = New-Item2 ([string]$rc.label); $ri.Tag = $rc; $ri.Add_Click($script:onRecent)
+        $src = [string]$rc.source; if ($src -and [IO.File]::Exists($src)) { Set-Thumb $ri "g" $src ([IO.File]::GetLastWriteTimeUtc($src).Ticks) $null }
+        [void]$sub.DropDownItems.Add($ri); [void]$script:recentItems.Add(@($ri, [string]$rc.label))
     }
     if ($sub.DropDownItems.Count -eq 0) { $none = $sub.DropDownItems.Add("还没有上传记录"); $none.Enabled = $false }
-    $sc.Add($sub) | Out-Null
+    [void]$sc.Add($sub)
     # GIF library: oled\library\<animation>\<variant>.gif  (official Gear Link art and our variants), one click uploads
-    $lib = Join-Path $here "oled\library"
-    $libMenu = New-Object System.Windows.Forms.ToolStripMenuItem "动画库（上传要几分钟）"
-    if (Test-Path $lib) {
-        foreach ($dir in (Get-ChildItem $lib -Directory | Sort-Object Name)) {
-            $gifs = @(Get-ChildItem $dir.FullName -File | Where-Object { $_.Extension -match '^\.(gif|png|jpg|jpeg)$' } | Sort-Object Name)
+    $libMenu = New-Item2 "动画库（上传要几分钟）"
+    if ([IO.Directory]::Exists($script:libDir)) {
+        foreach ($dir in ((New-Object IO.DirectoryInfo $script:libDir).GetDirectories() | Sort-Object Name)) {
+            $gifs = @($dir.GetFiles() | Where-Object { $_.Extension -match '^\.(gif|png|jpg|jpeg)$' } | Sort-Object Name)
             if ($gifs.Count -eq 0) { continue }
-            $dm = New-Object System.Windows.Forms.ToolStripMenuItem ($dir.Name)
+            $dm = New-Item2 $dir.Name
             foreach ($g in $gifs) {
-                $label = $dir.Name + " · " + [IO.Path]::GetFileNameWithoutExtension($g.Name)
-                $gi = New-Object System.Windows.Forms.ToolStripMenuItem ([IO.Path]::GetFileNameWithoutExtension($g.Name))
-                $gt = Gif-Thumb $g.FullName; if ($gt) { $gi.Image = $gt; if (-not $dm.Image) { $dm.Image = $gt } }
-                $gi.Tag = @($g.FullName, $label); $gi.Checked = ($nowShow -eq $label); if ($gi.Checked) { $dm.Checked = $true }
-                $gi.Add_Click({ param($s, $e) $t = $s.Tag; $script:screenNow = $null
-                    Start-OledJob ("-OledImage `"" + $t[0] + "`" -MaxFrames 200 -OledLabel `"" + $t[1] + "`"") ([string]$t[1]) })
-                [void]$dm.DropDownItems.Add($gi)
+                $short = [IO.Path]::GetFileNameWithoutExtension($g.Name); $label = $dir.Name + " · " + $short
+                $gi = New-Item2 $short; $gi.Tag = @($g.FullName, $label); $gi.Add_Click($script:onLibrary)
+                Set-Thumb $gi "g" $g.FullName $g.LastWriteTimeUtc.Ticks $null
+                [void]$dm.DropDownItems.Add($gi); [void]$script:libItems.Add(@($gi, $label, $dm))
             }
             [void]$libMenu.DropDownItems.Add($dm)
         }
     }
     if ($libMenu.DropDownItems.Count -eq 0) { $n0 = $libMenu.DropDownItems.Add("（oled\library 里还没有动画）"); $n0.Enabled = $false }
-    $sc.Add($libMenu) | Out-Null
+    [void]$sc.Add($libMenu)
     # firmware animations: instant, the uploaded custom animation stays stored
-    $preMenu = New-Object System.Windows.Forms.ToolStripMenuItem "键盘自带动画（秒切）"
+    $preMenu = New-Item2 "键盘自带动画（秒切）"
     $presets = @("rog-logo", "city-rog", "building-rog", "rog-explosion", "cityfirework", "rog-shines")
     for ($k = 0; $k -lt $presets.Count; $k++) {
-        $pi = New-Object System.Windows.Forms.ToolStripMenuItem ("自带 " + $presets[$k]); $pi.Tag = $k
-        $pt = Gif-Thumb (Preset-Gif $presets[$k]); if ($pt) { $pi.Image = $pt; if ($script:screenNow -eq ("自带 " + $presets[$k])) { $scMenu.Image = $pt } }
-        $pi.Checked = ($script:screenNow -eq ("自带 " + $presets[$k]))
+        $pi = New-Item2 ("自带 " + $presets[$k]); $pi.Tag = $k
+        $pg = Preset-Gif $presets[$k]; if ($pg) { Set-Thumb $pi "g" $pg ([IO.File]::GetLastWriteTimeUtc($pg).Ticks) $null }
         $pi.Add_Click({ param($s, $e) Screen-Cmd ("-OledPreset " + $s.Tag) ([string]$s.Text) })
-        [void]$preMenu.DropDownItems.Add($pi)
+        [void]$preMenu.DropDownItems.Add($pi); [void]$script:presetItems.Add($pi)
     }
     [void]$preMenu.DropDownItems.Add("-")
-    $ci = New-Object System.Windows.Forms.ToolStripMenuItem "回到上传的自定义动画"
-    $ci.Add_Click({ param($s, $e) Screen-Cmd "-OledShowCustom" "" })
+    $ci = New-Item2 "回到上传的自定义动画"; $ci.Add_Click({ param($s, $e) Screen-Cmd "-OledShowCustom" "" })
     [void]$preMenu.DropDownItems.Add($ci)
-    $sc.Add($preMenu) | Out-Null
-    $menu.Items.Add("-") | Out-Null
+    [void]$sc.Add($preMenu)
+
+    # --- the rest
+    [void]$menu.Items.Add("-")
     $flash = $menu.Items.Add("橙光测试"); $flash.Add_Click({ Run-Azfx "-Flash" })
-    $away = New-Object System.Windows.Forms.ToolStripMenuItem "出门模式（电脑不休眠）"
-    $away.Checked = $script:awayMode
-    $away.Add_Click({
+    $script:awayItem = New-Item2 "出门模式（电脑不休眠）"
+    $script:awayItem.Add_Click({
         $script:awayMode = -not $script:awayMode
         # ES_CONTINUOUS | ES_SYSTEM_REQUIRED while on; ES_CONTINUOUS alone clears it
         if ($script:awayMode) { [AzTray.Power]::SetThreadExecutionState([uint32]"0x80000001") | Out-Null } else { [AzTray.Power]::SetThreadExecutionState([uint32]"0x80000000") | Out-Null }
     })
-    $menu.Items.Add($away) | Out-Null
-    $auto = New-Object System.Windows.Forms.ToolStripMenuItem "开机自动运行（恢复上次灯效）"
-    $auto.Checked = (Test-Path $startupLnk)
-    $auto.Add_Click({
+    [void]$menu.Items.Add($script:awayItem)
+    $script:autoItem = New-Item2 "开机自动运行（恢复上次灯效）"
+    $script:autoItem.Add_Click({
         if (Test-Path $startupLnk) { Remove-Item $startupLnk }
         else {
             $tmpLnk = Join-Path (Split-Path $startupLnk) "AzothExTray.lnk"
@@ -355,8 +408,8 @@ function Build-Menu {
             Move-Item -Force $tmpLnk $startupLnk
         }
     })
-    $menu.Items.Add($auto) | Out-Null
-    $menu.Items.Add("-") | Out-Null
+    [void]$menu.Items.Add($script:autoItem)
+    [void]$menu.Items.Add("-")
     if ($benchUrl) { $bench = $menu.Items.Add("打开手机灯效台"); $bench.Add_Click({ Start-Process $benchUrl }) }
     $folder = $menu.Items.Add("打开灯效文件夹"); $folder.Add_Click({ Start-Process explorer.exe $here })
     $hb = $menu.Items.Add("一键交还 Gear Link（停用自制灯效）")
@@ -374,11 +427,51 @@ function Build-Menu {
         }
         $tray.Visible = $false; [System.Windows.Forms.Application]::Exit()
     })
-    $menu.Items.Add("-") | Out-Null
+    [void]$menu.Items.Add("-")
     $quit = $menu.Items.Add("退出切换器（灯效继续运行）"); $quit.Add_Click({ $tray.Visible = $false; [System.Windows.Forms.Application]::Exit() })
     $menu.ImageScalingSize = (Thumb-Size)
     Fix-Scaling $menu.Items
+    $menu.ResumeLayout()
+    $script:menuSig = Menu-Signature
+    foreach ($it in $old) { $it.Dispose() }                         # the old menu would otherwise pile up in memory
+    # pictures nobody shows any more
+    foreach ($k in @($script:mem.Keys)) { if (-not $script:want.ContainsKey($k)) { $script:mem[$k].Dispose(); $script:mem.Remove($k) } }
 }
+function Refresh-Menu {
+    # ticks, titles and the pictures of the two main entries; no file is read except the state of the running effect
+    $cur = Current-Name
+    $script:kbMenu.Text = "键盘区 · 灯效" + $(if ($cur) { "（" + $cur + "）" } else { "" }); $script:kbMenu.Image = $null
+    $first = @{}
+    foreach ($d in $script:designItems) {
+        $on = ($d[1] -eq $cur); $d[0].Checked = $on; $par = $d[2]
+        if ($par) { $h = $par.GetHashCode()
+            if (-not $first.ContainsKey($h)) { $first[$h] = 1; $par.Checked = $false; $par.Image = $d[0].Image }
+            if ($on) { $par.Checked = $true; $par.Image = $d[0].Image } }
+        if ($on) { $script:kbMenu.Image = $d[0].Image }
+    }
+    $script:onbItem.Checked = ($cur -eq "")
+    $busy = Uploading
+    $script:busyItem.Visible = $busy; if ($busy) { $script:busyItem.Text = "正在上传：" + $script:oledLabel + "（完成前请勿切换）" }
+    $now = if ($script:screenNow) { $script:screenNow } elseif ($script:recentItems.Count -gt 0) { $script:recentItems[0][1] } else { "" }
+    $script:scMenu.Text = "屏幕区 · GIF" + $(if ($now) { "（" + $now + "）" } else { "" }); $script:scMenu.Image = $null
+    for ($i = 0; $i -lt $script:recentItems.Count; $i++) { $on = ($i -eq 0 -and -not $script:screenNow); $script:recentItems[$i][0].Checked = $on; if ($on) { $script:scMenu.Image = $script:recentItems[$i][0].Image } }
+    $first = @{}
+    foreach ($g in $script:libItems) {
+        $on = ($now -eq $g[1]); $g[0].Checked = $on; $h = $g[2].GetHashCode()
+        if (-not $first.ContainsKey($h)) { $first[$h] = 1; $g[2].Checked = $false; $g[2].Image = $g[0].Image }
+        if ($on) { $g[2].Checked = $true }
+    }
+    foreach ($p in $script:presetItems) { $on = ($script:screenNow -eq $p.Text); $p.Checked = $on; if ($on) { $script:scMenu.Image = $p.Image } }
+    $script:awayItem.Checked = $script:awayMode
+    $script:autoItem.Checked = [IO.File]::Exists($startupLnk)
+}
+$script:pendingTimer = New-Object System.Windows.Forms.Timer
+$script:pendingTimer.Interval = 1500
+$script:pendingTimer.Add_Tick({
+    $script:pendingTimer.Stop()
+    $sw = Join-Path $here "switch.txt"
+    if ([IO.File]::Exists($sw)) { try { [IO.File]::Delete($sw) } catch {}; Run-Azfx "-Design `"$($script:pendingPath)`"" }     # the running effect did not react
+})
 $script:oledTimer = New-Object System.Windows.Forms.Timer
 $script:oledTimer.Interval = 1500
 $script:oledTimer.Add_Tick({
@@ -392,10 +485,33 @@ $script:oledTimer.Add_Tick({
 })
 $script:awayMode = $false
 $script:screenNow = $null
-$menu.Add_Opening({ Build-Menu })
+$menu.Add_Opening({ Refresh-Menu })
 $tray.Add_MouseUp({ param($s, $e) if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
     $m = [System.Windows.Forms.NotifyIcon].GetMethod("ShowContextMenu", [System.Reflection.BindingFlags]"Instance,NonPublic"); $m.Invoke($tray, $null) } })
-Build-Menu
+$script:dllTime = [DateTime]::MinValue
+if ($SelfTest) {
+    $w = [Diagnostics.Stopwatch]::StartNew(); Build-Menu; "build (first): " + $w.ElapsedMilliseconds + " ms, pictures to draw: " + $script:todo.Count
+    $w.Restart(); $n = 0; while (Draw-Next) { $n++ }; "drew $n pictures: " + $w.ElapsedMilliseconds + " ms"
+    $w.Restart(); Build-Menu; "rebuild: " + $w.ElapsedMilliseconds + " ms, pictures to draw: " + $script:todo.Count
+    $w.Restart(); Refresh-Menu; "open: " + $w.ElapsedMilliseconds + " ms"; $w.Restart(); Refresh-Menu; "open again: " + $w.ElapsedMilliseconds + " ms"
+    $w.Restart(); [void](Menu-Signature); "look for changes: " + $w.ElapsedMilliseconds + " ms"
+    "designs: " + $script:designItems.Count + ", without picture: " + @($script:designItems | Where-Object { -not $_[0].Image }).Count + "; library: " + $script:libItems.Count + ", recent: " + $script:recentItems.Count
+    "top: " + (($menu.Items | ForEach-Object { $_.Text }) -join " | ")
+    $tray.Visible = $false; $tray.Dispose(); return
+}
+Build-Menu; Refresh-Menu
+# idle work, never while the menu is open or the screen is being written: draw missing pictures, notice changed files
+$script:idleTicks = 0
+$script:idleTimer = New-Object System.Windows.Forms.Timer
+$script:idleTimer.Interval = 150
+$script:idleTimer.Add_Tick({
+    if ($menu.Visible -or $script:inDialog) { return }
+    $script:idleTicks++
+    if ($script:todo.Count -gt 0) { if (-not (Uploading)) { [void](Draw-Next) } }
+    elseif ($script:idleTimer.Interval -ne 1000) { $script:idleTimer.Interval = 1000 }
+    if ($script:idleTicks % 6 -eq 0 -and (Menu-Signature) -ne $script:menuSig) { Build-Menu; if ($script:todo.Count -gt 0) { $script:idleTimer.Interval = 150 } }
+})
+$script:idleTimer.Start()
 
 # started at login: put the last design back
 if ($args -contains "restore" -and (Test-Path $lastFile)) {

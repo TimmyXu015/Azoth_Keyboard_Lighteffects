@@ -42,6 +42,7 @@ if ($stale) {
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -Path $dll
 
+. (Join-Path $here "switch-lib.ps1")
 $pidFile  = Join-Path $here "anim.pid"
 $stopFile = Join-Path $here "anim.stop"
 $logFile  = Join-Path $here "azfx.log"
@@ -204,6 +205,13 @@ if ($Worker) {
 }
 
 Set-Content -Path (Join-Path $here "last-design.txt") -Value (Resolve-Path -LiteralPath $path).ProviderPath -Encoding UTF8   # what an upload brings back, whoever applied it
+# an animation is already running: hand it the new design instead of restarting it
+if ($Seconds -le 0 -and (Switch-Live $here $j)) {
+    $sw = Join-Path $here "switch.txt"
+    for ($i = 0; $i -lt 20 -and (Test-Path $sw); $i++) { Start-Sleep -Milliseconds 100 }
+    if (-not (Test-Path $sw)) { Log "switched live to '$($j.name)'"; return }
+    Remove-Item -ErrorAction SilentlyContinue $sw
+}
 Stop-Anim
 Remove-Item -ErrorAction SilentlyContinue (Join-Path $here "flash.trigger")   # drop stale lighthouse requests
 if ($j.type -ne "silent") { try { Oled-WakeIfSilent } catch { Log "oled wake failed: $($_.Exception.Message)" | Out-Null } }
@@ -252,7 +260,6 @@ switch ($j.type) {
                 $p = [AzFx]::Aura($m, $sp, $br, $c1, $c2, $c3, $cm)
                 $r = $d.Xfer($p); "OUT " + [AzHid]::ToHex($p,19) + " | IN " + [AzHid]::ToHex($r,12)
             }
-            if ($j.save -eq $true) { $r = $d.Xfer([AzHid]::Hex("00 50 55")); "SAVED to keyboard: " + [AzHid]::ToHex($r,6) }
         } finally { $d.Dispose() }
         Log "applied hardware '$($j.name)'"
     }

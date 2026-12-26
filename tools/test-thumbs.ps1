@@ -1,10 +1,10 @@
-﻿$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+﻿$here = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)   # the project folder
 $logFile = Join-Path $here "thumbtest.log"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $src = Get-Content -Raw -Encoding UTF8 (Join-Path $here "tray.ps1")
-$a = $src.IndexOf("# ---------- menu thumbnails"); $b = $src.IndexOf("# icon: small red ring")
+$a = $src.IndexOf("# ---------- menu thumbnails"); $b = $src.IndexOf("# ---------- thumbnail cache")
 Invoke-Expression $src.Substring($a, $b - $a)
-function Read-Json($path) { return (Get-Content -Raw -Encoding UTF8 $path | ConvertFrom-Json) }
+function Read-Json($path) { return ([IO.File]::ReadAllText($path) | ConvertFrom-Json) }
 $list = @()
 foreach ($f in (Get-ChildItem (Join-Path $here "designs") -Filter *.json | Where-Object { $_.Name -notlike "test-*" } | Sort-Object Name)) {
     $j = Read-Json $f.FullName; $t = Design-Thumb $j $f.FullName; $list += ,@($f.BaseName, $t)

@@ -7,6 +7,10 @@ Keep this file that way: facts, safety and broad preferences. Don't write the de
 - Everything runs on the owner's Windows PC under **Windows PowerShell 5.1**. C# is compiled at runtime with `Add-Type`
   (.NET Framework, **C# 5 only**: no `$"..."`, no `out var`, no tuples, no local functions, no `=>` members, no `nameof`).
 - `azfx.ps1 -Design …` recompiles `AzHid.cs` + `AzFx.cs` into `AzLight.dll` when the sources are newer.
+- Switching between animated designs does not restart anything: `Switch-Live` (`switch-lib.ps1`) hands the design to the running worker.
+  After the engine sources change, the next `azfx.ps1 -Design …` rebuilds and restarts it.
+- `tray.ps1` builds its menu once and only refreshes ticks when it opens. Keep slow work (reading files, drawing icons) out of
+  `Refresh-Menu`. `tray.ps1 -SelfTest` prints the timings.
 - You probably cannot reach the keyboard. Never claim a change "works on the keyboard" unless the owner tested it.
   Mono `mcs -langversion:5` is a good offline compile check for `AzFx.cs` (stub out `AzHid`, drop the UIAutomation toast class).
 
@@ -37,6 +41,7 @@ Claude, GPT/Codex and others all work for the same owner, sometimes at the same 
   its own prefix and header) and leave the rest byte for byte.
 - Don't switch branches, stash, reset or clean while someone else's work is uncommitted.
 - Commit your own work on your own branch as soon as it works, and say in the message which agent made it.
+- No `.bak` copies in the project folder: git keeps the history. Put one-off files under `_archive\` or outside the folder.
 
 ## Files and encodings
 - `.ps1` files that contain Chinese text must be saved as **UTF-8 with BOM** (PowerShell 5.1 reads BOM-less files as ANSI).
