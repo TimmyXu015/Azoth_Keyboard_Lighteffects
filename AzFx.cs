@@ -1437,6 +1437,169 @@ public static class AzFx
         return 255 * lv * v / (mx - grey);
     }
     //JS-END
+    // Kintsugi: flowing glaze, two seams from a touch to the nearest gold studs.
+    // Store only arrival times on the ceramic, never a history of presses.
+    static readonly double[] kilnAt = new double[N];
+    static double kilnLast = -1, kilnAuto;
+    static int kilnSeq, kilnTurn;
+    static void KilnCrack(int src, double t)
+    {
+        double x = TX[src], y = TxHY(src);
+        int first = -1;
+        for (int arm = 0; arm < 2; arm++)
+        {
+            int end = -1;
+            double best = 1000;
+            for (int i = 0; i < LMN; i++)
+            {
+                int m = (int)TxLM[i];
+                if (m == src || m == first) continue;
+                double dx = TX[m]-x, dy = Row[m]-y;
+                double cost = dx*dx + dy*dy;
+                // Prefer a fork over two seams on top of one another.
+                if (first >= 0 && dx*(TX[first]-x)+dy*(Row[first]-y)>0) cost += 26;
+                if (cost < best) { best = cost; end = m; }
+            }
+            first = end;
+            double vx = TX[end]-x, vy = Row[end]-y;
+            double len = Math.Sqrt(vx*vx+vy*vy);
+            for (int k = 0; k < N; k++)
+            {
+                double dx = TX[k]-x, dy = Row[k]-y;
+                double along = (dx*vx+dy*vy)/len;
+                if (along < -.6 || along > len+.6) continue;
+                double bend = .78*Math.Sin(Math.PI*Clamp01(along/len))*Math.Sin(1.55*along+arm*3);
+                if (Math.Abs((dx*vy-dy*vx)/len-bend) > .84) continue;
+                double at = t+Math.Max(0,along)/12;
+                // A later fork cannot postpone an incoming spark.
+                if (kilnAt[k] <= t || at < kilnAt[k]) kilnAt[k] = at;
+            }
+        }
+        kilnAt[src] = t;
+    }
+    static void KilnUpdate(double t)
+    {
+        if (!txInit) TxSetup();
+        AzKeyRate.Level();
+        int seq = HitSeq;
+        if (kilnLast < 0 || t < kilnLast || t-kilnLast > 1)
+        {
+            for (int k = 0; k < N; k++) kilnAt[k] = t-10;
+            kilnSeq = seq; kilnTurn = 0;
+            KilnCrack(20, t-.38);
+            kilnAuto = t+.55;
+        }
+        kilnLast = t;
+        kilnSeq = Math.Max(kilnSeq,seq-4);
+        while (kilnSeq < seq)
+        {
+            KilnCrack(HitKey[kilnSeq++ % 64],t);
+            kilnAuto = t+1.15;
+        }
+        if (t >= kilnAuto)
+        {
+            kilnTurn = (kilnTurn+1)%N;
+            KilnCrack((20+kilnTurn*31)%N,t);
+            kilnAuto = t+.92;
+        }
+    }
+    static void KilnKey(int k, double t, List<double[]> p, double[] c)
+    {
+        if (TxMark(k)>0) { Mix(p[3],p[3],0,c); return; }
+        double x = TX[k], y = Row[k];
+        double wash = Math.Sin(.81*x - 3.4*t + 1.3*Math.Sin(y*1.12+1.8*t))
+                    + .62*Math.Cos(.54*x + 1.45*y + 2.7*t);
+        Mix(p[0],p[1],Clamp01(wash+.92),c);
+        Mix(c,p[2],Clamp01((wash-.28)*1.45),c);
+        double age = t-kilnAt[k];
+        if (age < 0 || age > 1.05) return;
+        Mix(c,p[3],Clamp01((1.05-age)*2.5),c);
+        Mix(c,p[4],Clamp01(1-age/.19),c);
+    }
+
+    // Koi: a jointed body follows a steering head at 120 Hz. The newest
+    // touch lures the fish, older drops leave short rings on the water.
+    const int PondJoints = 8;
+    static readonly double[] pondX = new double[PondJoints], pondY = new double[PondJoints];
+    static readonly double[] pondRX = new double[3], pondRY = new double[3], pondRT = new double[3];
+    static double pondLast = -1, pondUntil, pondAimX, pondAimY, pondAngle, pondBeat;
+    static int pondSeq, pondSlot;
+    static void PondStep(double t)
+    {
+        const double dt = 1.0/120;
+        double x = pondX[0], y = pondY[0];
+        bool chase = t < pondUntil;
+        double gx = chase ? pondAimX : 8 + 6.65*Math.Sin(1.08*t);
+        double gy = chase ? pondAimY : 2.4 + 1.86*Math.Sin(2.16*t+.42);
+        double dx = gx-x, dy = gy-y;
+        if (chase && dx*dx+dy*dy < .45) pondUntil = t;
+        double delta = Math.Atan2(dy,dx)-pondAngle;
+        delta = Math.Atan2(Math.Sin(delta),Math.Cos(delta));
+        double turn = (chase ? 10 : 6)*dt;
+        pondAngle += Math.Max(-turn,Math.Min(turn,delta));
+        double stride = (chase ? 12 : 6.4)*dt;
+        pondBeat += stride*2.25;
+        double a = pondAngle+.23*Math.Sin(pondBeat);
+        pondX[0] = Math.Max(.5,Math.Min(15.5,x+stride*Math.Cos(a)));
+        pondY[0] = Math.Max(.2,Math.Min(4.85,y+stride*Math.Sin(a)));
+        for (int i=1; i<PondJoints; i++)
+        {
+            dx = pondX[i]-pondX[i-1]; dy = pondY[i]-pondY[i-1];
+            double angle = Math.Atan2(dy,dx)+.006*i*Math.Sin(pondBeat-i*.77);
+            pondX[i] = pondX[i-1]+.62*Math.Cos(angle);
+            pondY[i] = pondY[i-1]+.62*Math.Sin(angle);
+        }
+    }
+    static void PondUpdate(double t)
+    {
+        if (!txInit) TxSetup();
+        AzKeyRate.Level();
+        int seq = HitSeq;
+        if (pondLast < 0 || t < pondLast || t-pondLast > 1)
+        {
+            pondLast = t; pondSeq = seq; pondSlot = 0; pondUntil = t;
+            pondBeat = 0; pondAngle = 0;
+            for (int i=0; i<PondJoints; i++) { pondX[i] = 8-.62*i; pondY[i] = 2.2; }
+            for (int i=0; i<3; i++) pondRT[i] = t-10;
+        }
+        pondSeq = Math.Max(pondSeq,seq-3);
+        while (pondSeq < seq)
+        {
+            int key = HitKey[pondSeq++ % 64];
+            pondRX[pondSlot] = pondAimX = TX[key];
+            pondRY[pondSlot] = pondAimY = TxHY(key);
+            pondRT[pondSlot] = t; pondSlot = (pondSlot+1)%3;
+            pondUntil = t+1.68;
+        }
+        while (pondLast+1.0/120 <= t) { pondLast += 1.0/120; PondStep(pondLast); }
+    }
+    static void PondKey(int k, double t, List<double[]> p, double[] c)
+    {
+        // Five stationary lily pads open a hole in the ripples.
+        if (TxMark(k)>0) { Mix(p[5],p[5],0,c); return; }
+        double x = TX[k], y = Row[k];
+        double wave = .5+.5*Math.Sin(.96*x+3.7*t+1.6*Math.Cos(y*1.2-2*t));
+        Mix(p[0],p[1],wave*wave,c);
+        for (int i=0; i<3; i++)
+        {
+            double age = t-pondRT[i];
+            if (age<0 || age>.88) continue;
+            double dx = x-pondRX[i], dy = y-pondRY[i];
+            double gap = Math.Sqrt(dx*dx+dy*dy)-age*7.6;
+            Mix(c,p[2],Clamp01((.88-age)*1.7)*Math.Exp(-1.5*gap*gap),c);
+        }
+        double best = 0;
+        int joint = 0;
+        for (int i=0; i<PondJoints; i++)
+        {
+            double dx = x-pondX[i], dy = y-pondY[i];
+            double width = i<4 ? 1.23 : (i<6 ? .79 : 1.05);
+            double weight = Clamp01((width+.44-Math.Sqrt(dx*dx+dy*dy))*1.7);
+            if (weight>best) { best = weight; joint = i; }
+        }
+        Mix(c,joint==0 || joint==3 || joint==7 ? p[4] : p[3],best,c);
+    }
+
     // ==================================================================================================
     //  ANTIGRAVITY SET (反重力精选 — by Antigravity): two crisp, discrete-stepped, landmark-free effects
     //  tuned for black shine-through PBT caps in a Desert Gold case:
@@ -1447,17 +1610,9 @@ public static class AzFx
 
     // ---------------------------------------------------------------- clockwork (精密齿轮 — 破框微距机芯):
     // cols = dialPlate, mainGold, gearCyan, gearAccent, rubyJewel
-    // Macro watch-window framing: 3 giant gears have their hubs OUTSIDE the keyboard so only monumental curved
-    // tooth arcs sweep through the 16x6 frame, meshing with 1 full high-speed ruby-pivoted escapement gear inside!
-    // Every gear shares matched rim pitch speed (omega * r = const) and snaps in crisp mechanical tick-tock steps.
     static double agcT = -1, agcPhase = 0, agcTension = 0.28, agcOver = 0, agcTorqueT = -9;
     static int agcSeq = 0, agcTorqueG = 0;
     static double[] agcSpark = new double[N];
-    // 4 macro-framed gears:
-    //   G0: Giant bottom-left off-screen golden barrel (hub outside bottom-left)
-    //   G1: Giant top-center off-screen cyan drive wheel (hub above F-row)
-    //   G2: Crisp in-frame lower-right fast accent wheel (full ruby jewel hub visible!)
-    //   G3: Giant far-right off-screen golden wheel (hub past the right edge)
     static readonly double[] AgCGX = {  1.6,   7.4,  11.3,  18.2 };
     static readonly double[] AgCGY = {  6.6,  -2.2,   3.8,   1.2 };
     static readonly double[] AgCGR = {  5.85,  4.95,  2.55,  5.05 };
@@ -1498,7 +1653,7 @@ public static class AzFx
         {
             agcOver -= dt;
             agcTension = Clamp01(agcOver / 2.4);
-            agcPhase -= dt * 13.5; // flyback reverse spin
+            agcPhase -= dt * 13.5;
         }
         else
         {
@@ -1510,7 +1665,6 @@ public static class AzFx
     static double AgCTickAngle(double phase)
     {
         double fl = Math.Floor(phase), fr = phase - fl;
-        // crisp mechanical escapement snap: 22% rapid jump + 78% locked stop-motion hold
         double snap = Clamp01(fr / 0.22);
         snap = snap * snap * (3.0 - 2.0 * snap);
         return (fl + snap) * (Math.PI / 6.0);
@@ -1530,7 +1684,6 @@ public static class AzFx
             double r = Math.Sqrt(dx * dx + dy * dy);
             double rad = AgCGR[g];
             if (r > rad + 0.32) continue;
-            // prefer the gear whose solid body/rim actually owns this key
             double ed = r / rad;
             if (ed < bestEdgeDist)
             {
@@ -1545,7 +1698,6 @@ public static class AzFx
             double teeth = Math.Cos(AgCGT[bestG] * bestA);
             double spokes = Math.Cos((bestG == 2 ? 3.0 : 6.0) * bestA);
             bool isPivot = rn < (bestG == 2 ? 0.34 : 0.22);
-            // giant off-screen gears get thick architectural rims + huge unmistakable teeth + radial spokes
             double rimIn = bestG == 2 ? 0.48 : 0.60;
             double rimOut = bestG == 2 ? 0.78 : 0.82;
             bool isRim = rn >= rimIn && rn <= rimOut;
@@ -1574,22 +1726,18 @@ public static class AzFx
 
     // ---------------------------------------------------------------- tetris (霓虹方块):
     // cols = bg, c1, c2, c3, c4, c5, c6 (7 colours)
-    // Real horizontal-gravity 16-deep x 6-wide Neon Tetris! Classic 4-key tetrominoes spawn on the right
-    // and step crisply leftward (discrete pixel grid, zero smooth waves!) to interlock against the left wall.
-    // Full vertical columns flash solid molten gold and explode clear. Key presses hard-drop the active
-    // piece immediately; Space blasts the leftmost stacked column in a golden flash!
-    static int[,] agtBoard = new int[16, 6]; // 0 = empty, 1..6 = piece colour index
+    static int[,] agtBoard = new int[16, 6];
     static int agtType = 0, agtRot = 0, agtCol = 13, agtRow = 2, agtColor = 1;
     static int agtClearCol = -1, agtSeq = 0;
     static double agtClearT = -9, agtT = -1, agtNextStep = 0;
     static readonly int[,,] AgTShapes = {
-        { {0,0},{1,0},{2,0},{3,0} },     // I
-        { {0,0},{1,0},{0,1},{1,1} },     // O
-        { {0,0},{1,0},{2,0},{1,1} },     // T
-        { {0,0},{1,0},{2,0},{0,1} },     // L
-        { {0,0},{1,0},{2,0},{2,1} },     // J
-        { {1,0},{2,0},{0,1},{1,1} },     // S
-        { {0,0},{1,0},{1,1},{2,1} }      // Z
+        { {0,0},{1,0},{2,0},{3,0} },
+        { {0,0},{1,0},{0,1},{1,1} },
+        { {0,0},{1,0},{2,0},{1,1} },
+        { {0,0},{1,0},{2,0},{0,1} },
+        { {0,0},{1,0},{2,0},{2,1} },
+        { {1,0},{2,0},{0,1},{1,1} },
+        { {0,0},{1,0},{1,1},{2,1} }
     };
     static void AgTPieceCell(int type, int rot, int idx, out int ox, out int oy)
     {
@@ -1725,6 +1873,502 @@ public static class AzFx
         }
     }
 
+    // ---------------------------------------------------------------- vault (金库重栓 — 瑞士银行机械密码重栓):
+    // cols = chamberBlue, mainGold, bronzeGroove, rubyBolt, cyanPin
+    const double AgVMX = 12.18, AgVMW = 0.50, AgVP = 9.0, AgVGW = 1.48, AgVSTEP = 0.115;
+    static double agvT = -1, agvNextDial = 0, agvIdleAt = 0, agvBoltY = 0.15;
+    static double agvModeT = 0, agvShockT = -9, agvLastSlam = -9;
+    static int agvSeq = 0, agvMode = 0, agvCycle = 0, agvDecoy = 0;
+    static readonly int[] agvFrom = new int[3], agvTo = new int[3];
+    static readonly double[] agvStepT = { -9, -9, -9 }, agvLatchT = { -9, -9, -9 };
+    static readonly bool[] agvLatched = new bool[3];
+    static readonly double[] agvHitT = new double[N];
+
+    static int AgVMod9(int s) { int m = s % 9; return m < 0 ? m + 9 : m; }
+    static int AgVNearestAligned(int s)
+    {
+        int m = AgVMod9(s);
+        return m <= 4 ? (s - m) : (s + (9 - m));
+    }
+    static double AgVPos(int b, double t)
+    {
+        double u = (t - agvStepT[b]) / AgVSTEP;
+        double pos;
+        if (u <= 0) pos = agvFrom[b];
+        else if (u >= 1.0) pos = agvTo[b];
+        else
+        {
+            double s;
+            if (u < 0.68)
+            {
+                double q = u / 0.68;
+                s = 1.10 * (1.0 - (1.0 - q) * (1.0 - q));
+            }
+            else
+            {
+                double q = (u - 0.68) / 0.32;
+                s = 1.0 + 0.10 * (1.0 - q * q * (3.0 - 2.0 * q));
+            }
+            pos = agvFrom[b] + (agvTo[b] - agvFrom[b]) * s;
+        }
+        double sa = t - agvShockT;
+        if (sa >= 0 && sa < 0.22)
+        {
+            double dir = (b == 1) ? -1.0 : 1.0;
+            pos += dir * 0.36 * Math.Exp(-17.0 * sa) * Math.Sin(50.0 * sa);
+        }
+        return pos;
+    }
+    static void AgVStepBolt(int b, int delta, double t)
+    {
+        int cur = (t - agvStepT[b] < AgVSTEP * 0.65) ? agvTo[b] : (int)Math.Round(AgVPos(b, t));
+        agvFrom[b] = cur;
+        agvTo[b] = cur + delta;
+        agvStepT[b] = t;
+    }
+    static void AgVScramble(double t)
+    {
+        agvCycle++;
+        int s0 = (agvCycle % 2 == 0) ? 3 : -3;
+        int s1 = (agvCycle % 2 == 0) ? -4 : 4;
+        int s2 = (agvCycle % 3 == 0) ? -4 : 4;
+        int[] kicks = { s0, s1, s2 };
+        for (int b = 0; b < 3; b++)
+        {
+            int aligned = AgVNearestAligned(agvTo[b]);
+            agvFrom[b] = aligned;
+            agvTo[b] = aligned + kicks[b];
+            agvStepT[b] = t;
+            agvLatched[b] = false;
+        }
+    }
+    static void AgVUpdate(double t)
+    {
+        AzKeyRate.Level();
+        if (!txInit) TxSetup();
+        if (agvT < 0 || t < agvT - 1.0 || t > agvT + 1.0)
+        {
+            agvT = t; agvSeq = HitSeq;
+            agvFrom[0] = 0; agvTo[0] = 0; agvLatched[0] = true; agvLatchT[0] = t - 1.0;
+            agvFrom[1] = 0; agvTo[1] = 0; agvLatched[1] = true; agvLatchT[1] = t - 0.5;
+            agvFrom[2] = 2; agvTo[2] = 2; agvLatched[2] = false; agvLatchT[2] = t - 9.0;
+            for (int b = 0; b < 3; b++) agvStepT[b] = t - 9.0;
+            for (int k = 0; k < N; k++) agvHitT[k] = t - 99.0;
+            agvBoltY = 3.35; agvMode = 0; agvModeT = 0; agvShockT = t - 9.0; agvLastSlam = t - 9.0;
+            agvNextDial = t + 0.24; agvIdleAt = t; agvCycle = 0; agvDecoy = 0;
+        }
+        double dt = Math.Max(0.0, Math.Min(0.15, t - agvT));
+        agvT = t;
+
+        if (HitSeq - agvSeq > 8) agvSeq = HitSeq - 8;
+        while (agvSeq < HitSeq)
+        {
+            int k = HitKey[agvSeq % 64]; agvSeq = agvSeq + 1;
+            if (k < 0 || k >= N) continue;
+            agvHitT[k] = t;
+            agvIdleAt = t + 1.35;
+            if (k == SPACE || k == 55)
+            {
+                if (t - agvLastSlam > 0.42)
+                {
+                    for (int b = 0; b < 3; b++)
+                    {
+                        agvFrom[b] = (int)Math.Round(AgVPos(b, t));
+                        agvTo[b] = AgVNearestAligned(agvTo[b]);
+                        agvStepT[b] = t - 0.03;
+                    }
+                    agvMode = 0;
+                }
+            }
+            else
+            {
+                int b = Row[k] / 2;
+                if (b < 0) b = 0; if (b > 2) b = 2;
+                if (agvMode != 0)
+                {
+                    agvMode = 0;
+                    double capY = b == 0 ? 0.15 : (b == 1 ? 1.35 : 3.35);
+                    if (agvBoltY > capY) agvBoltY = capY;
+                }
+                if (t - agvStepT[b] >= 0.065)
+                {
+                    int dir = (k == 26) ? -1 : (TX[k] < 7.5 ? -1 : 1);
+                    AgVStepBolt(b, dir, t);
+                    double capY = b == 0 ? 0.15 : (b == 1 ? 1.35 : 3.35);
+                    if (agvBoltY > capY) agvBoltY = capY;
+                }
+            }
+        }
+
+        if (agvMode == 0)
+        {
+            if (t >= agvIdleAt && t >= agvNextDial)
+            {
+                agvNextDial = t + 0.25;
+                int targetB = -1;
+                for (int b = 0; b < 3; b++)
+                {
+                    if (AgVMod9(agvTo[b]) != 0) { targetB = b; break; }
+                }
+                if (targetB >= 0)
+                {
+                    agvDecoy++;
+                    if (targetB < 2 && (agvDecoy % 4 == 2) && AgVMod9(agvTo[2]) != 0)
+                    {
+                        int m2 = AgVMod9(agvTo[2]);
+                        AgVStepBolt(2, m2 <= 4 ? -1 : 1, t);
+                    }
+                    else
+                    {
+                        int m = AgVMod9(agvTo[targetB]);
+                        int step = m <= 4 ? -1 : 1;
+                        AgVStepBolt(targetB, step, t);
+                    }
+                }
+            }
+
+            bool ok0 = (AgVMod9(agvTo[0]) == 0) && (t - agvStepT[0] >= 0.085);
+            bool ok1 = ok0 && (AgVMod9(agvTo[1]) == 0) && (t - agvStepT[1] >= 0.085);
+            bool ok2 = ok1 && (AgVMod9(agvTo[2]) == 0) && (t - agvStepT[2] >= 0.085);
+
+            bool[] oks = { ok0, ok1, ok2 };
+            for (int b = 0; b < 3; b++)
+            {
+                if (oks[b] && !agvLatched[b]) { agvLatched[b] = true; agvLatchT[b] = t; }
+                else if (!oks[b]) agvLatched[b] = false;
+            }
+
+            if (ok2)
+            {
+                agvMode = 1;
+                agvModeT = 0;
+                agvLastSlam = t;
+            }
+            else
+            {
+                double wantY = !ok0 ? 0.15 : (!ok1 ? 1.35 : 3.35);
+                if (agvBoltY < wantY) agvBoltY = Math.Min(wantY, agvBoltY + dt * 26.0);
+                else if (agvBoltY > wantY) agvBoltY = Math.Max(wantY, agvBoltY - dt * 32.0);
+            }
+        }
+        else if (agvMode == 1)
+        {
+            double prevT = agvModeT;
+            agvModeT += dt;
+            if (agvBoltY < 5.35)
+            {
+                agvBoltY = Math.Min(5.35, agvBoltY + dt * 52.0);
+                if (agvBoltY >= 5.35 && prevT < 0.25) agvShockT = t;
+            }
+            else if (prevT == 0)
+            {
+                agvShockT = t;
+            }
+            if (agvModeT >= 0.96)
+            {
+                agvMode = 2;
+                agvModeT = 0;
+            }
+        }
+        else
+        {
+            agvModeT += dt;
+            agvBoltY = Math.Max(0.15, 5.35 - (agvModeT / 0.17) * 5.20);
+            if (agvModeT >= 0.19)
+            {
+                agvBoltY = 0.15;
+                AgVScramble(t);
+                agvMode = 0;
+                agvNextDial = t + 0.34;
+            }
+        }
+    }
+    static void AgVKey(int k, double t, List<double[]> p, double[] c)
+    {
+        double x = TX[k];
+        int row = Row[k];
+        int b = row / 2; if (b > 2) b = 2;
+        int sub = row % 2;
+
+        double rib = 0.80 + 0.20 * Math.Cos(Math.PI * x);
+        double bgScale = (k == SPACE) ? 0.54 : rib;
+        c[0] = p[0][0] * bgScale;
+        c[1] = p[0][1] * bgScale;
+        c[2] = p[0][2] * bgScale;
+
+        double pos = AgVPos(b, t);
+        double rel = (x - AgVMX) - pos;
+        double q = rel - AgVP * Math.Floor((rel + 0.5 * AgVP) / AgVP);
+        double aq = Math.Abs(q);
+
+        if (aq >= AgVGW)
+        {
+            double jawDist = aq - AgVGW;
+            bool isShearPin = agvLatched[b] && (agvMode == 0) && (sub == 0) && (q < -AgVGW) && (jawDist < 1.05) && (x > 9.4) && (x < 10.68);
+            if (isShearPin)
+            {
+                c[0] = p[4][0]; c[1] = p[4][1]; c[2] = p[4][2];
+            }
+            else if (jawDist < 1.05)
+            {
+                c[0] = p[1][0]; c[1] = p[1][1]; c[2] = p[1][2];
+            }
+            else if (sub == 0)
+            {
+                double tooth = Math.Cos(Math.PI * rel);
+                double crest = Clamp01(0.5 + 2.2 * tooth);
+                Mix(p[2], p[1], 0.25 + 0.75 * crest, c);
+                double clickAge = t - agvStepT[b];
+                if (clickAge >= 0 && clickAge < 0.085 && crest > 0.6)
+                {
+                    Mix(c, p[1], 1.0, c);
+                }
+            }
+            else
+            {
+                Mix(p[2], p[1], 0.36, c);
+            }
+        }
+        else
+        {
+            double recess = (k == SPACE) ? 0.50 : 0.72;
+            c[0] = p[0][0] * recess;
+            c[1] = p[0][1] * recess;
+            c[2] = p[0][2] * recess;
+        }
+
+        if (Math.Abs(x - AgVMX) <= AgVMW)
+        {
+            double fill = Clamp01((agvBoltY + 0.42 - row) / 0.50);
+            if (fill > 0.05)
+            {
+                double[] boltCol = p[3];
+                c[0] = p[0][0] * 0.4; c[1] = p[0][1] * 0.4; c[2] = p[0][2] * 0.4;
+                Mix(c, boltCol, fill, c);
+                double sa = t - agvShockT;
+                if (sa >= 0 && sa < 0.16)
+                {
+                    Mix(c, p[2], Clamp01(1.0 - sa / 0.16) * 0.45, c);
+                }
+            }
+        }
+
+        double ha = t - agvHitT[k];
+        if (ha >= 0 && ha < 0.15)
+        {
+            if (ha < 0.055) { c[0] = p[4][0]; c[1] = p[4][1]; c[2] = p[4][2]; }
+            else Mix(c, p[1], Clamp01(1.0 - (ha - 0.055) / 0.095), c);
+        }
+    }
+
+    // ---------------------------------------------------------------- horizon (苍穹地平仪 — 战机飞控姿态陀螺仪):
+    // cols = skyBlue, horizonGold, diveCopper, rubyWing, climbCyan
+    const double AgHCX = 6.75, AgHCY = 3.0;
+    static double aghT = -1, aghRollFrom = 0, aghRollTo = 0, aghPitchFrom = 0, aghPitchTo = 0;
+    static double aghMoveT = -9, aghMoveDur = 0.18, aghNextStep = 0, aghIdleAt = 0;
+    static double aghBarrelT = -9, aghBarrelBase = 0, aghLockFlash = -9;
+    static int aghSeq = 0, aghStepIdx = 0;
+    static readonly double[] aghHitT = new double[N];
+
+    static readonly double[,] AgHPlan = {
+        { -0.38,  0.00, 0.80 },
+        { -0.22,  1.00, 0.72 },
+        {  0.40,  0.00, 0.82 },
+        {  0.00, -1.00, 0.68 },
+        {  0.00,  1.00, 0.72 },
+        {  9.99,  0.00, 1.10 }
+    };
+
+    static double AgHServo(double u)
+    {
+        if (u <= 0) return 0;
+        if (u >= 1.0) return 1.0;
+        if (u < 0.66)
+        {
+            double q = u / 0.66;
+            return 1.11 * (1.0 - (1.0 - q) * (1.0 - q));
+        }
+        double r = (u - 0.66) / 0.34;
+        return 1.0 + 0.11 * (1.0 - r * r * (3.0 - 2.0 * r));
+    }
+    static void AgHAttitude(double t, out double roll, out double pitch)
+    {
+        double u = (t - aghMoveT) / Math.Max(0.05, aghMoveDur);
+        double s = AgHServo(u);
+        roll = aghRollFrom + (aghRollTo - aghRollFrom) * s;
+        pitch = aghPitchFrom + (aghPitchTo - aghPitchFrom) * s;
+
+        double ba = t - aghBarrelT;
+        if (ba >= 0 && ba < 0.56)
+        {
+            double bu = ba / 0.56;
+            double ease = bu < 0.5 ? (2.0 * bu * bu) : (1.0 - Math.Pow(-2.0 * bu + 2.0, 2.0) / 2.0);
+            roll = aghBarrelBase * (1.0 - ease) + 2.0 * Math.PI * ease;
+            pitch *= (1.0 - ease);
+        }
+    }
+    static void AgHCommand(double newRoll, double newPitch, double dur, double t)
+    {
+        double curR, curP;
+        AgHAttitude(t, out curR, out curP);
+        while (curR > Math.PI) curR -= 2.0 * Math.PI;
+        while (curR < -Math.PI) curR += 2.0 * Math.PI;
+        aghRollFrom = curR; aghPitchFrom = curP;
+        aghRollTo = newRoll; aghPitchTo = newPitch;
+        aghMoveT = t; aghMoveDur = dur;
+    }
+    static void AgHUpdate(double t)
+    {
+        AzKeyRate.Level();
+        if (!txInit) TxSetup();
+        if (aghT < 0 || t < aghT - 1.0 || t > aghT + 1.0)
+        {
+            aghT = t; aghSeq = HitSeq;
+            aghRollFrom = -0.38; aghRollTo = -0.38;
+            aghPitchFrom = 0.0; aghPitchTo = 0.0;
+            aghMoveT = t - 1.0; aghMoveDur = 0.18;
+            aghBarrelT = t - 9.0; aghLockFlash = t - 9.0;
+            aghStepIdx = 0; aghNextStep = t + 0.55; aghIdleAt = t;
+            for (int k = 0; k < N; k++) aghHitT[k] = t - 99.0;
+        }
+        aghT = t;
+
+        if (HitSeq - aghSeq > 8) aghSeq = HitSeq - 8;
+        while (aghSeq < HitSeq)
+        {
+            int k = HitKey[aghSeq % 64]; aghSeq = aghSeq + 1;
+            if (k < 0 || k >= N) continue;
+            aghHitT[k] = t;
+            aghIdleAt = t + 1.45;
+
+            if (k == SPACE || k == 55)
+            {
+                if (t - aghBarrelT > 0.62)
+                {
+                    double curR, curP;
+                    AgHAttitude(t, out curR, out curP);
+                    while (curR > Math.PI) curR -= 2.0 * Math.PI;
+                    while (curR < -Math.PI) curR += 2.0 * Math.PI;
+                    aghBarrelBase = curR;
+                    aghBarrelT = t;
+                    aghRollFrom = 0; aghRollTo = 0;
+                    aghPitchFrom = 0; aghPitchTo = 0;
+                    aghMoveT = t; aghMoveDur = 0.56;
+                    aghLockFlash = t + 0.52;
+                }
+            }
+            else if (t - aghBarrelT > 0.50)
+            {
+                double kx = TX[k];
+                int ky = Row[k];
+                double bankKick = (kx < AgHCX) ? -0.21 : 0.21;
+                double nextR = Math.Max(-0.68, Math.Min(0.68, aghRollTo * 0.72 + bankKick));
+                double pitchGoal = (ky <= 1) ? -1.0 : (ky >= 4 ? 1.0 : 0.0);
+                double nextP = Math.Max(-1.30, Math.Min(1.30, aghPitchTo * 0.55 + pitchGoal * 0.55));
+                AgHCommand(nextR, nextP, 0.11, t);
+            }
+        }
+
+        if (t >= aghIdleAt && t >= aghNextStep && (t - aghBarrelT > 0.60))
+        {
+            aghStepIdx = (aghStepIdx + 1) % 6;
+            double rCmd = AgHPlan[aghStepIdx, 0];
+            double pCmd = AgHPlan[aghStepIdx, 1];
+            double hold = AgHPlan[aghStepIdx, 2];
+            if (rCmd > 9.0)
+            {
+                double curR, curP;
+                AgHAttitude(t, out curR, out curP);
+                while (curR > Math.PI) curR -= 2.0 * Math.PI;
+                while (curR < -Math.PI) curR += 2.0 * Math.PI;
+                aghBarrelBase = curR;
+                aghBarrelT = t;
+                aghRollFrom = 0; aghRollTo = 0;
+                aghPitchFrom = 0; aghPitchTo = 0;
+                aghMoveT = t; aghMoveDur = 0.56;
+                aghLockFlash = t + 0.52;
+            }
+            else
+            {
+                AgHCommand(rCmd, pCmd, 0.19, t);
+                aghLockFlash = t + 0.15;
+            }
+            aghNextStep = t + hold;
+        }
+    }
+    static void AgHKey(int k, double t, List<double[]> p, double[] c)
+    {
+        double x = TX[k], y = Row[k];
+        double roll, pitch;
+        AgHAttitude(t, out roll, out pitch);
+
+        double cs = Math.Cos(roll), sn = Math.Sin(roll);
+        double dx = x - AgHCX, dy = y - AgHCY;
+        double along = dx * cs + dy * sn;
+        double s = (-dx * sn + dy * cs) + pitch;
+        double absS = Math.Abs(s);
+
+        bool isWing = (k == 46 || k == 47 || k == 50 || k == 51);
+        bool nearWing = (k == 45 || k == 48 || k == 49 || k == 52);
+
+        if (absS <= 0.53)
+        {
+            c[0] = p[1][0]; c[1] = p[1][1]; c[2] = p[1][2];
+        }
+        else if (s < -0.53)
+        {
+            double skyDepth = Clamp01((-s - 0.53) / 3.8);
+            double bevel = (absS < 0.88) ? 0.52 : (0.85 + 0.35 * (1.0 - skyDepth));
+            c[0] = Math.Min(255, p[0][0] * bevel);
+            c[1] = Math.Min(255, p[0][1] * bevel);
+            c[2] = Math.Min(255, p[0][2] * bevel);
+
+            double aAlong = Math.Abs(along);
+            bool inCorridor = !nearWing && (aAlong >= 1.35 && aAlong <= 4.75);
+            if (inCorridor && (Math.Abs(s + 2.0) < 0.44 || Math.Abs(s + 4.0) < 0.44))
+            {
+                c[0] = p[4][0]; c[1] = p[4][1]; c[2] = p[4][2];
+            }
+        }
+        else
+        {
+            double bevel = (absS < 0.88) ? 0.08 : 0.14;
+            c[0] = p[2][0] * bevel;
+            c[1] = p[2][1] * bevel * 0.45;
+            c[2] = 4;
+
+            double aAlong = Math.Abs(along);
+            bool isDiveBar = !nearWing && (aAlong >= 1.35 && aAlong <= 4.75) && (Math.Abs(s - 2.0) < 0.44 || Math.Abs(s - 4.0) < 0.44);
+            if (isDiveBar)
+            {
+                c[0] = p[2][0]; c[1] = p[2][1]; c[2] = p[2][2];
+            }
+        }
+
+        if (isWing)
+        {
+            c[0] = p[3][0]; c[1] = p[3][1]; c[2] = p[3][2];
+        }
+
+        double ha = t - aghHitT[k];
+        if (ha >= 0 && ha < 0.13)
+        {
+            if (ha < 0.05) { c[0] = p[4][0]; c[1] = p[4][1]; c[2] = p[4][2]; }
+            else { c[0] = p[1][0]; c[1] = p[1][1]; c[2] = p[1][2]; }
+        }
+
+        if (k == SPACE)
+        {
+            double mx = Math.Max(c[0], Math.Max(c[1], c[2]));
+            if (mx < 95)
+            {
+                c[0] = Math.Min(36, c[0]);
+                c[1] = Math.Min(12, c[1]);
+                c[2] = Math.Min(36, c[2]);
+            }
+        }
+    }
+
     public static void Boost(byte[] rgb)
     {
         for (int k = 0; k < N; k++)
@@ -1743,6 +2387,14 @@ public static class AzFx
             double x = X[k], y = Row[k];
             switch (effect)
             {
+                case "kintsugi":
+                    if (k == 0) KilnUpdate(t);
+                    if (cols.Count >= 5) KilnKey(k, t, cols, c); else Mix(c0, c1, 0, c);
+                    break;
+                case "koi":
+                    if (k == 0) PondUpdate(t);
+                    if (cols.Count >= 6) PondKey(k, t, cols, c); else Mix(c0, c1, 0, c);
+                    break;
                 case "inkwar":
                     if (k == 0) IkUpdate(t);
                     if (cols.Count >= 5) IkKey(k, t, cols, c); else Mix(c0, c1, 0, c);
@@ -1784,6 +2436,14 @@ public static class AzFx
                 case "tetris":
                     if (k == 0) AgTUpdate(t);
                     if (cols.Count >= 7) AgTKey(k, t, cols, c); else Mix(c0, c1, 0, c);
+                    break;
+                case "vault":
+                    if (k == 0) AgVUpdate(t);
+                    if (cols.Count >= 5) AgVKey(k, t, cols, c); else Mix(c0, c1, 0, c);
+                    break;
+                case "horizon":
+                    if (k == 0) AgHUpdate(t);
+                    if (cols.Count >= 5) AgHKey(k, t, cols, c); else Mix(c0, c1, 0, c);
                     break;
                 case "galaxy":
                 {   // background c0, slow shimmer band of c1, twinkling stars of c2
